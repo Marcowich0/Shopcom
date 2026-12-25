@@ -145,6 +145,34 @@ func TestAnItemCanMoveToKeepShippingLow(t *testing.T) {
 	want(t, "where", where(g), map[string]string{"a": "s", "b": "t"})
 }
 
+func TestShippingFromAnOldPageIsAnEstimate(t *testing.T) {
+	old := stating(offer("s", 1000), 2900)
+	old.PriceEstimate = true
+	in := Input{Items: []Item{item("a", old), item("b", stating(offer("s", 1000), 4900))}}
+	want(t, "from the page", compute(t, in).Compare.Orders[0].ShippingEstimate, true)
+	// The rule does not come from the page.
+	in.Rules = map[string]Rule{"s": {Fee: 3000}}
+	want(t, "from a rule", compute(t, in).Compare.Orders[0].ShippingEstimate, false)
+}
+
+func TestUnconfirmedRuleIsAnEstimate(t *testing.T) {
+	g := compute(t, Input{
+		Items: []Item{item("a", offer("s", 1000))},
+		Rules: map[string]Rule{"s": {Fee: 3000, Estimate: true}},
+	}).Compare
+	want(t, "source", g.Orders[0].ShippingSource, ShippingFromRule)
+	want(t, "shipping estimate", g.Orders[0].ShippingEstimate, true)
+	want(t, "estimate", g.Estimate, true)
+}
+
+func TestNothingIsMissingWhenShippingIsFree(t *testing.T) {
+	g := compute(t, Input{
+		Items: []Item{item("a", offer("s", 1000))},
+		Rules: map[string]Rule{"s": {FreeFrom: ptr(50000)}},
+	}).Compare
+	want(t, "left to free shipping", *g.Orders[0].ToFreeShipping, 0)
+}
+
 func TestDefaultShippingAndRuleOrder(t *testing.T) {
 	g := compute(t, Input{Items: []Item{item("a", offer("s", 1000))}}).Compare
 	want(t, "default shipping", g.ShippingTotal, 5000)
@@ -246,6 +274,31 @@ func TestOneShopComparison(t *testing.T) {
 	})
 }
 
+func TestCheapestEachUsesEqualPricesWell(t *testing.T) {
+	// Buying both at t is the plan, and also the cheapest price for each.
+	res := compute(t, Input{Items: []Item{
+		item("a", offer("s", 10000), offer("t", 10000)),
+		item("b", offer("t", 10000)),
+	}})
+	want(t, "total", res.Compare.Total, 25000)
+	want(t, "comparisons", len(res.Comparisons), 0)
+}
+
+func TestATipCanMoveTheOtherItems(t *testing.T) {
+	desk := item("desk", offer("t", 40000))
+	desk.Priority = Later
+	in := Input{
+		Items: []Item{item("card", offer("s", 10000), offer("t", 10500)), desk},
+		Rules: map[string]Rule{"s": {Fee: 3900}, "t": {Fee: 4900, FreeFrom: ptr(50000)}},
+	}
+	res := compute(t, in)
+	want(t, "where", where(res.Compare), map[string]string{"card": "s"})
+	// Both at t cost 505 kr. The plan is 139 kr., and the desk alone 449 kr.
+	want(t, "tips", res.Tips, []Tip{{ItemID: "desk", OfferID: "at t", ShopID: "t", Marginal: 36600, Alone: 44900, Saving: 8300}})
+	in.Items[1].Priority = Now
+	want(t, "total with the desk", compute(t, in).Compare.Total, res.Compare.Total+36600)
+}
+
 func TestTips(t *testing.T) {
 	cable, lamp, desk := item("cable", offer("s", 5000), offer("t", 4000)), item("lamp", offer("s", 10000)), item("desk", offer("t", 90000))
 	cable.Priority, lamp.Priority, desk.Priority = Later, Later, Later
@@ -309,7 +362,14 @@ func TestInvalidInput(t *testing.T) {
 			t.Errorf("%s: got %v", name, err)
 		}
 	}
+	// Amounts that play no part in the plan do not stand in its way.
+	out, later := item("b", offer("s", 1<<51), offer("t", 1000)), item("c", offer("s", 1<<51))
+	out.Offers[0].Stock, later.Priority = shop.StockOut, Later
 	in := good()
+	in.Items, in.Rules["other"] = append(in.Items, out, later), Rule{Fee: math.MaxInt64}
+	want(t, "total", compute(t, in).Compare.Total, 1000+1000+5000)
+
+	in = good()
 	in.Rules["s"] = Rule{Fee: 10, FreeFrom: ptr(math.MaxInt64)}
 	want(t, "limit that is never reached", compute(t, in).Compare.Total, 1010)
 }
@@ -359,6 +419,9 @@ func TestInputOrderDoesNotMatter(t *testing.T) {
 
 // TestLarge checks what must hold for cases that are too large for brute force.
 func TestLarge(t *testing.T) {
+	if testing.Short() {
+		t.Skip("takes long with the race detector")
+	}
 	for _, p := range profiles {
 		t.Run(p.name, func(t *testing.T) {
 			p.later = min(p.later, 10) // the benchmark covers more

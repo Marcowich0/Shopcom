@@ -159,7 +159,8 @@ var (
 )
 
 // NameQuery returns the few words of a name to search for: the brand, the first words
-// and the first size, without the part number, which is searched for on its own.
+// and the first size, without the part number, which is searched for on its own, and
+// without "used", since shops have the product new.
 func NameQuery(q shop.Query) string {
 	name := aside.ReplaceAllString(speed.ReplaceAllString(q.Name, " "), " ")
 	name = split.ReplaceAllString(name, "$1$2")
@@ -177,7 +178,7 @@ func NameQuery(q shop.Query) string {
 	}
 	for _, w := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(" ,;/|\u00a0", r) }) {
 		w = strings.Trim(w, "-–:.&+*'")
-		if len(w) == 0 || len(w) == 1 && (w < "0" || w > "9") || match.SameMPN(w, q.MPN) {
+		if len(w) == 0 || len(w) == 1 && (w < "0" || w > "9") || match.SameMPN(w, q.MPN) || match.Used(w) {
 			continue
 		}
 		add(w)

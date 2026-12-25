@@ -70,6 +70,8 @@ type Rule struct {
 	Fee int64
 	// FreeFrom is the subtotal from which shipping is free, or nil for never.
 	FreeFrom *int64
+	// Estimate marks a rule that is not confirmed.
+	Estimate bool
 }
 
 // Result is the answer to an Input.
@@ -120,11 +122,12 @@ type Order struct {
 	Subtotal       int64
 	Shipping       int64
 	ShippingSource ShippingSource
-	// ShippingEstimate is set for the default amount, and for a page amount when
-	// some of the products in the order do not state theirs.
+	// ShippingEstimate is set for the default amount, for a rule that is not
+	// confirmed, and for a page amount when some of the products in the order do not
+	// state theirs or were read too long ago.
 	ShippingEstimate bool
 	// ToFreeShipping is what is missing to get free shipping, 0 when it is
-	// reached, and nil when the shop has no limit.
+	// reached or shipping is free anyway, and nil when the shop has no limit.
 	ToFreeShipping *int64
 }
 
@@ -163,7 +166,8 @@ type Unavailable struct {
 type ComparisonKind string
 
 const (
-	// CheapestEach picks the lowest price for each item and ignores shipping.
+	// CheapestEach picks the lowest price for each item and ignores shipping. Where
+	// several shops have that price, it uses the ones that make the total lowest.
 	CheapestEach ComparisonKind = "cheapest_each"
 	// OneShop buys everything at one shop.
 	OneShop ComparisonKind = "one_shop"
@@ -179,7 +183,9 @@ type Comparison struct {
 	Estimate bool
 }
 
-// Tip is a Later item that is cheaper to buy now, together with the plan.
+// Tip is a Later item that is cheaper to buy now, together with the plan. The cheapest
+// way to add it may buy some of the Now items somewhere else than in the plan, and
+// the amounts take that into account.
 type Tip struct {
 	ItemID  string
 	OfferID string
@@ -196,6 +202,9 @@ type Tip struct {
 // Compute returns the cheapest plan for in. If ctx ends first, it returns the best
 // plan found with Proven set to false. The error is non-nil only for bad input.
 //
+// Each group's plan depends on nothing but the Now items of that group, the offers
+// that can be used for them, and the rules of those shops.
+//
 // Among plans with the same total, the one with the fewest orders wins, then the
 // one with the fewest unknown stock levels and estimated prices. Any remaining tie
 // is broken the same way every time, whatever the order of the input.
@@ -205,8 +214,11 @@ func Compute(ctx context.Context, in Input) (Result, error) {
 		return Result{}, err
 	}
 	pl := planner{ctx: ctx, rules: in.Rules}
-	if pl.scale, err = newScale(in); err != nil {
-		return Result{}, err
+	scales := map[shop.Group]scale{}
+	for g, items := range now {
+		if scales[g], err = newScale(items, in.Rules); err != nil {
+			return Result{}, err
+		}
 	}
 
 	res := Result{Complete: true}
@@ -217,24 +229,26 @@ func Compute(ctx context.Context, in Input) (Result, error) {
 		{shop.GroupBambuLab, &res.BambuLab},
 		{shop.GroupAliExpress, &res.AliExpress},
 	} {
-		sol := pl.solve(now[g.group], nil, noCutoff, nil)
+		sol := pl.solve(now[g.group], scales[g.group], nil, noCutoff, nil)
 		*g.plan = pl.groupPlan(now[g.group], sol)
 		g.plan.Unavailable = unavailable[g.group]
 	}
 
-	items := now[shop.GroupCompare]
-	others, complete := pl.alternatives(items)
+	items, sc := now[shop.GroupCompare], scales[shop.GroupCompare]
+	others, complete := pl.oneShop(items, sc)
 	starts := make([][]int, len(others))
 	for i, a := range others {
 		starts[i] = a.choice
 	}
-	best := pl.solve(items, starts, noCutoff, nil)
+	best := pl.solve(items, sc, starts, noCutoff, nil)
 	res.Compare = pl.groupPlan(items, best)
 	res.Compare.Unavailable = unavailable[shop.GroupCompare]
 	res.Complete = complete
-	res.Comparisons = pl.comparisons(items, others, res.Compare.Total)
+	each, complete := pl.cheapestEach(items, sc, best)
+	res.Complete = res.Complete && complete
+	res.Comparisons = pl.comparisons(items, append(each, others...), res.Compare.Total)
 
-	tips, complete := pl.tips(items, later, best, res.Compare)
+	tips, complete := pl.tips(items, later, best, sc, res.Compare)
 	res.Tips = tips
 	res.Complete = res.Complete && complete
 	return res, nil
@@ -350,12 +364,10 @@ const (
 )
 
 // newScale picks weights that keep the three parts apart, and checks that no
-// possible plan for in can overflow.
-func newScale(in Input) (scale, error) {
+// possible plan for items can overflow. The weights influence which of several equally
+// good plans is found, so they must not depend on anything else.
+func newScale(items []entry, rules map[string]Rule) (scale, error) {
 	shops := map[string]int64{} // highest possible shipping
-	for id, r := range in.Rules {
-		shops[id] = r.Fee
-	}
 	var sum uint64
 	overflow := false
 	add := func(v uint64) {
@@ -363,23 +375,22 @@ func newScale(in Input) (scale, error) {
 		sum, carry = bits.Add64(sum, v, 0)
 		overflow = overflow || carry != 0
 	}
-	for i := range in.Items {
-		it := &in.Items[i]
+	for i := range items {
+		e := &items[i]
 		var most uint64
-		for j := range it.Offers {
-			o := &it.Offers[j]
-			fee := DefaultShipping
-			if o.Shipping != nil {
-				fee = max(fee, *o.Shipping)
-			}
-			if _, ok := in.Rules[o.ShopID]; !ok {
+		for _, o := range e.offers {
+			if r, ok := rules[o.ShopID]; ok {
+				shops[o.ShopID] = r.Fee
+			} else {
+				fee := DefaultShipping
+				if o.Shipping != nil {
+					fee = max(fee, *o.Shipping)
+				}
 				shops[o.ShopID] = max(shops[o.ShopID], fee)
 			}
-			if o.UnitPrice != nil {
-				hi, lo := bits.Mul64(uint64(*o.UnitPrice), uint64(it.Quantity))
-				overflow = overflow || hi != 0
-				most = max(most, lo)
-			}
+			hi, lo := bits.Mul64(uint64(*o.UnitPrice), uint64(e.item.Quantity))
+			overflow = overflow || hi != 0
+			most = max(most, lo)
 		}
 		add(most)
 	}
@@ -387,8 +398,8 @@ func newScale(in Input) (scale, error) {
 		add(uint64(fee))
 	}
 	// At most two uncertain things per item, and one order per item or shop.
-	order := 2*int64(len(in.Items)) + 1
-	unit := order * int64(min(len(in.Items), len(shops))+1)
+	order := 2*int64(len(items)) + 1
+	unit := order * int64(min(len(items), len(shops))+1)
 	hi, lo := bits.Mul64(sum, uint64(unit))
 	if overflow || sum > maxAmount || hi != 0 || lo > maxScaled {
 		return scale{}, ErrTooLarge
@@ -400,7 +411,6 @@ func newScale(in Input) (scale, error) {
 type planner struct {
 	ctx   context.Context
 	rules map[string]Rule
-	scale scale
 }
 
 // orders builds the orders for a choice of one offer per entry.
@@ -415,7 +425,7 @@ func (pl *planner) orders(items []entry, choice []int) []Order {
 		slices.SortFunc(idx, func(a, b int) int { return items[a].pos - items[b].pos })
 		o := Order{ShopID: id, Lines: make([]Line, 0, len(idx))}
 		var highest *int64
-		silent := false
+		unsure := false // some product does not state its shipping, or did so long ago
 		for _, i := range idx {
 			e := &items[i]
 			of := e.offers[choice[i]]
@@ -425,25 +435,24 @@ func (pl *planner) orders(items []entry, choice []int) []Order {
 				StockUnknown: of.Stock != shop.StockIn, PriceEstimate: of.PriceEstimate,
 			})
 			o.Subtotal += e.line(choice[i])
-			if of.Shipping == nil {
-				silent = true
-			} else if highest == nil || *of.Shipping > *highest {
+			unsure = unsure || of.Shipping == nil || of.PriceEstimate
+			if of.Shipping != nil && (highest == nil || *of.Shipping > *highest) {
 				highest = of.Shipping
 			}
 		}
 		rule, hasRule := pl.rules[id]
 		switch {
 		case hasRule:
-			o.Shipping, o.ShippingSource = rule.Fee, ShippingFromRule
+			o.Shipping, o.ShippingSource, o.ShippingEstimate = rule.Fee, ShippingFromRule, rule.Estimate
 			if rule.FreeFrom != nil {
 				left := max(0, *rule.FreeFrom-o.Subtotal)
-				o.ToFreeShipping = &left
-				if left == 0 {
-					o.Shipping = 0
+				if left == 0 || rule.Fee == 0 {
+					left, o.Shipping = 0, 0
 				}
+				o.ToFreeShipping = &left
 			}
 		case highest != nil:
-			o.Shipping, o.ShippingSource, o.ShippingEstimate = *highest, ShippingFromPage, silent
+			o.Shipping, o.ShippingSource, o.ShippingEstimate = *highest, ShippingFromPage, unsure
 		default:
 			o.Shipping, o.ShippingSource, o.ShippingEstimate = DefaultShipping, ShippingFromDefault, true
 		}
@@ -474,31 +483,19 @@ type alternative struct {
 	choice []int
 }
 
-// alternatives returns the plans worth comparing with. It also reports whether
-// there was time for all of them.
-func (pl *planner) alternatives(items []entry) ([]alternative, bool) {
-	if len(items) == 0 {
-		return nil, true
-	}
-	cheapest := make([]int, len(items))
+// oneShop returns the cheapest plan at each shop that has all the items. It also
+// reports whether there was time for all of them.
+func (pl *planner) oneShop(items []entry, sc scale) (out []alternative, complete bool) {
 	supplies := map[string]int{} // how many of the items each shop has
-	for i := range items {
-		e := &items[i]
+	for _, e := range items {
 		seen := map[string]bool{}
-		for j, o := range e.offers {
-			b := e.offers[cheapest[i]]
-			if *o.UnitPrice < *b.UnitPrice ||
-				*o.UnitPrice == *b.UnitPrice && uncertain(o) < uncertain(b) {
-				cheapest[i] = j
-			}
+		for _, o := range e.offers {
 			if !seen[o.ShopID] {
 				seen[o.ShopID] = true
 				supplies[o.ShopID]++
 			}
 		}
 	}
-	out := []alternative{{kind: CheapestEach, choice: cheapest}}
-
 	var ids []string
 	for id, n := range supplies {
 		if n == len(items) {
@@ -506,27 +503,69 @@ func (pl *planner) alternatives(items []entry) ([]alternative, bool) {
 		}
 	}
 	slices.Sort(ids)
-	complete := true
+	complete = true
 	for _, id := range ids {
 		// Even within one shop there can be a choice between several offers.
-		only := make([]entry, len(items))
-		first := make([]int, len(items))
-		for i, e := range items {
-			first[i] = slices.IndexFunc(e.offers, func(o *Offer) bool { return o.ShopID == id })
-			e.offers = slices.DeleteFunc(slices.Clone(e.offers), func(o *Offer) bool { return o.ShopID != id })
-			only[i] = e
-		}
-		sol := pl.solve(only, nil, noCutoff, nil)
-		if !sol.proven {
-			complete = false // its total could be too high, and so the saving
+		choice := pl.solveWith(items, sc, func(_ *entry, o *Offer) bool { return o.ShopID == id })
+		if choice == nil {
+			complete = false
 			continue
 		}
-		for i := range sol.choice {
-			sol.choice[i] += first[i]
-		}
-		out = append(out, alternative{kind: OneShop, shopID: id, choice: sol.choice})
+		out = append(out, alternative{kind: OneShop, shopID: id, choice: choice})
 	}
 	return out, complete
+}
+
+// cheapestEach returns the cheapest plan that buys every item at its lowest price, or
+// none if that is no dearer than best. It also reports whether there was time for it.
+func (pl *planner) cheapestEach(items []entry, sc scale, best solution) ([]alternative, bool) {
+	if !best.proven {
+		return nil, false
+	}
+	same := true // best buys every item at its lowest price already
+	lowest := make(map[*entry]int64, len(items))
+	for i := range items {
+		e := &items[i]
+		least := *e.offers[0].UnitPrice
+		for _, o := range e.offers {
+			least = min(least, *o.UnitPrice)
+		}
+		lowest[e] = least
+		same = same && *e.offers[best.choice[i]].UnitPrice == least
+	}
+	if same {
+		return nil, true
+	}
+	choice := pl.solveWith(items, sc, func(e *entry, o *Offer) bool { return *o.UnitPrice == lowest[e] })
+	if choice == nil {
+		return nil, false
+	}
+	return []alternative{{kind: CheapestEach, choice: choice}}, true
+}
+
+// solveWith finds the cheapest choice among the offers that keep accepts, of which
+// every item must have one. It returns nil if time ran out: the total could then be
+// too high, and so the saving compared with it.
+func (pl *planner) solveWith(items []entry, sc scale, keep func(*entry, *Offer) bool) []int {
+	some := make([]entry, len(items))
+	from := make([][]int, len(items)) // where the kept offers were
+	for i := range items {
+		some[i] = entry{item: items[i].item, pos: items[i].pos}
+		for j, o := range items[i].offers {
+			if keep(&items[i], o) {
+				some[i].offers = append(some[i].offers, o)
+				from[i] = append(from[i], j)
+			}
+		}
+	}
+	sol := pl.solve(some, sc, nil, noCutoff, nil)
+	if !sol.proven {
+		return nil
+	}
+	for i, o := range sol.choice {
+		sol.choice[i] = from[i][o]
+	}
+	return sol.choice
 }
 
 func (pl *planner) comparisons(items []entry, alts []alternative, total int64) []Comparison {
@@ -555,7 +594,7 @@ func (pl *planner) comparisons(items []entry, alts []alternative, total int64) [
 
 // tips finds the Later items that are cheaper to add to the plan now than to
 // order alone later. It also reports whether there was time for all of them.
-func (pl *planner) tips(items, later []entry, base solution, plan GroupPlan) ([]Tip, bool) {
+func (pl *planner) tips(items, later []entry, base solution, sc scale, plan GroupPlan) ([]Tip, bool) {
 	if len(items) == 0 || len(later) == 0 {
 		return nil, true
 	}
@@ -565,6 +604,11 @@ func (pl *planner) tips(items, later []entry, base solution, plan GroupPlan) ([]
 	var out []Tip
 	complete := true
 	for _, e := range later {
+		with := append(slices.Clone(items), e)
+		wider, err := newScale(with, pl.rules)
+		if err != nil {
+			continue // only an absurd price can do this, and the plan is still right
+		}
 		// The cheapest order for the item alone.
 		alone := GroupPlan{Total: math.MaxInt64}
 		bestOffer := 0
@@ -574,12 +618,14 @@ func (pl *planner) tips(items, later []entry, base solution, plan GroupPlan) ([]
 				alone, bestOffer = g, o
 			}
 		}
-		with := append(slices.Clone(items), e)
 		start := append(slices.Clone(base.choice), bestOffer)
-		prices := append(slices.Clone(base.prices), float64(alone.Total*pl.scale.unit))
+		prices := append(slices.Clone(base.prices), float64(alone.Total*sc.unit))
+		for i := range prices {
+			prices[i] *= float64(wider.unit) / float64(sc.unit)
+		}
 		// Only plans that save something matter, so stop looking for others.
-		cutoff := (plan.Total + alone.Total) * pl.scale.unit
-		sol := pl.solve(with, [][]int{start}, cutoff, prices)
+		cutoff := (plan.Total + alone.Total) * wider.unit
+		sol := pl.solve(with, wider, [][]int{start}, cutoff, prices)
 		if !sol.proven {
 			complete = false
 			continue

@@ -15,6 +15,8 @@ const (
 	// maxRetryAfter caps what a shop can ask for, so a broken header cannot switch
 	// a shop off for good. A day matches the daily refresh.
 	maxRetryAfter = 24 * time.Hour
+	// maxForbidden is how many refusals in a row are taken to be about single pages.
+	maxForbidden = 2
 )
 
 // host is the pacing state of one server.
@@ -26,7 +28,9 @@ type host struct {
 	mu      sync.Mutex
 	ready   time.Time // earliest start of the next request
 	until   time.Time // end of the current cooldown
-	strikes int       // refusals in a row
+	refused bool      // the cooldown is for repeated 403s
+	strikes int       // 429s and 503s in a row
+	denials int       // 403s in a row
 }
 
 // cooling returns a BackoffError while a cooldown is running.
@@ -34,7 +38,7 @@ func (h *host) cooling() error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if time.Now().Before(h.until) {
-		return &BackoffError{Host: h.name, Until: h.until}
+		return &BackoffError{Host: h.name, Until: h.until, Refused: h.refused}
 	}
 	return nil
 }
@@ -78,25 +82,55 @@ func (h *host) release(interval time.Duration) {
 	<-h.slot
 }
 
-// refused starts a cooldown after a 429 or 503. The shop's own Retry-After is
-// honoured; if it keeps refusing, or gives none, the wait doubles each time.
-func (h *host) refused(header http.Header) error {
+// busy starts a cooldown after a 429 or 503. The shop's own Retry-After is honoured; if
+// it keeps answering like that, or gives none, the wait doubles each time.
+func (h *host) busy(header http.Header) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	now := time.Now()
 	wait := min(retryAfter(header, now), maxRetryAfter)
 	if wait <= 0 || h.strikes > 0 {
-		wait = max(wait, min(firstBackoff<<min(h.strikes, 10), maxBackoff))
+		wait = max(wait, growing(h.strikes))
 	}
 	h.strikes++
-	h.until = now.Add(wait)
+	h.until, h.refused = now.Add(wait), false
 	return &BackoffError{Host: h.name, Until: h.until}
 }
+
+// forbidden starts a cooldown after a 403 that has a Retry-After, or that is one of
+// several in a row. A 403 about an API key does not count as one of those.
+func (h *host) forbidden(header http.Header, keyed bool) {
+	h.pause(header)
+	if keyed {
+		return
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.denials++; h.denials <= maxForbidden {
+		return
+	}
+	if until := time.Now().Add(growing(h.denials - maxForbidden - 1)); until.After(h.until) {
+		h.until, h.refused = until, true
+	}
+}
+
+// pause starts a cooldown if an error page has a Retry-After.
+func (h *host) pause(header http.Header) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now()
+	if wait := min(retryAfter(header, now), maxRetryAfter); wait > 0 {
+		h.until, h.refused = now.Add(wait), false
+	}
+}
+
+// growing returns the wait after n earlier refusals: a minute, doubling up to an hour.
+func growing(n int) time.Duration { return min(firstBackoff<<min(n, 10), maxBackoff) }
 
 // answered forgets earlier refusals.
 func (h *host) answered() {
 	h.mu.Lock()
-	h.strikes = 0
+	h.strikes, h.denials = 0, 0
 	h.mu.Unlock()
 }
 

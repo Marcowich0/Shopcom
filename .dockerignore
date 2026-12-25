@@ -1,0 +1,13 @@
+# Only what the build reads. Anything new stays out, so that a database or a file with
+# secrets never enters a build.
+*
+!go.mod
+!go.sum
+!cmd
+!internal
+!web
+**/*_test.go
+**/testdata
+**/node_modules
+**/.env*
+web/dist

@@ -152,7 +152,7 @@ func (c *Connector) query(ctx context.Context, term string) ([]item, error) {
 		"resultsSettings.offset":          {"0"},
 		"resultsSettings.numberOfResults": {strconv.Itoa(maxResults)},
 		"resultsSettings.responseGroup":   {"large"},
-	}.Encode(), fetch.Header("Accept", "application/json"))
+	}.Encode(), fetch.Header("Accept", "application/json"), fetch.WithKey())
 	var status *fetch.StatusError
 	switch {
 	case errors.As(err, &status):

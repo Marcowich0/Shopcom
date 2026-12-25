@@ -103,8 +103,14 @@ func newTransport() *http.Transport {
 	}
 }
 
+// sameServer maps the other names of a shop to one.
+var sameServer = map[string]string{"csmegastore.dk": "computersalg.dk"}
+
 // paceKey names the server a URL belongs to. www.shop.dk and shop.dk share one.
 func paceKey(u *url.URL) string {
-	h := strings.TrimSuffix(strings.ToLower(u.Hostname()), ".")
-	return strings.TrimPrefix(h, "www.")
+	h := strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(u.Hostname()), "."), "www.")
+	if s, ok := sameServer[h]; ok {
+		return s
+	}
+	return h
 }

@@ -1,0 +1,156 @@
+import { AxeBuilder } from '@axe-core/playwright'
+import type { Page } from '@playwright/test'
+import { expect, links, row, screen, test } from './shopcom.ts'
+
+/** Whether the page is painted dark, whatever the way it is done. */
+const isDark = (page: Page) =>
+  page.evaluate(() => {
+    const canvas = document.createElement('canvas').getContext('2d')
+    if (!canvas) throw new Error('no canvas')
+    for (const element of [document.documentElement, document.body]) {
+      canvas.fillStyle = getComputedStyle(element).backgroundColor
+      canvas.fillRect(0, 0, 1, 1)
+    }
+    const [red = 0, green = 0, blue = 0] = canvas.getImageData(0, 0, 1, 1).data
+    return red + green + blue < 3 * 100
+  })
+
+test('is dark when the device is, unless told otherwise', async ({ page, api }) => {
+  await api.signIn()
+  await page.emulateMedia({ colorScheme: 'light' })
+  await page.goto('/settings')
+  await expect.poll(() => isDark(page)).toBe(false)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect.poll(() => isDark(page)).toBe(true)
+
+  await page.getByRole('radio', { name: 'Light' }).check()
+  await expect.poll(() => isDark(page)).toBe(false)
+  await page.reload()
+  await expect(screen(page, /settings/i)).toBeVisible()
+  expect(await isDark(page)).toBe(false)
+})
+
+for (const colorScheme of ['light', 'dark'] as const) {
+  test(`every screen is accessible and fits, ${colorScheme}`, async ({ page, api }) => {
+    test.setTimeout(120_000)
+    await page.emulateMedia({ colorScheme })
+
+    /** Looks at what is on screen now. `soft`, so one run reports every screen. */
+    const look = (name: string) =>
+      test.step(name, async () => {
+        await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
+        expect(await isDark(page), `${name} is ${colorScheme}`).toBe(colorScheme === 'dark')
+        const { violations } = await new AxeBuilder({ page })
+          .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa', 'best-practice'])
+          .analyze()
+        const found = violations.flatMap(({ id, help, nodes }) =>
+          nodes.map(({ target, failureSummary }) => `${id}: ${help}\n  ${target.join(' ')}\n  ${failureSummary}`),
+        )
+        expect.soft(found, `accessibility of ${name}`).toEqual([])
+        const wider = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+        expect.soft(wider, `pixels that ${name} is wider than the window`).toBeLessThanOrEqual(0)
+      })
+    const dialog = page.getByRole('dialog')
+    const close = async () => {
+      await page.keyboard.press('Escape')
+      await expect(dialog).toBeHidden()
+    }
+
+    await page.goto('/')
+    await page.getByRole('button', { name: /sign in/i }).click()
+    await expect(page.getByLabel('Password', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+    await look('the login with an error')
+
+    await api.signIn()
+    await page.goto('/')
+    await expect(page.getByLabel(/product link/i)).toBeVisible()
+    await look('the empty list')
+    await page.goto('/plan')
+    await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
+    await look('the empty plan')
+    await page.goto('/history')
+    await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
+    await look('the empty history')
+
+    await api.add(links.mouse)
+    await page.goto('/plan')
+    await page.getByRole('button', { name: /purchased/i }).click()
+    await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
+    await look('the message after a purchase')
+    const items: Record<string, number> = {}
+    for (const name of ['card', 'cable', 'soldOut', 'filament', 'camera'] as const) {
+      items[name] = (await api.add(links[name])).id
+    }
+    await api.add(links.plug, { priority: 'later' })
+
+    await page.goto('/')
+    await expect(row(page, /SanDisk/)).toBeVisible()
+    await page.getByLabel(/product link/i).fill(links.blocked)
+    await page.getByRole('button', { name: 'Add', exact: true }).click()
+    const byHand = page.locator('li').filter({ hasText: 'elgiganten.dk' }).getByRole('button', { name: /by hand/i })
+    await expect(byHand).toBeVisible()
+    await look('the list with a link that failed')
+    await byHand.click()
+    await dialog.getByLabel('Product', { exact: true }).fill('')
+    await dialog.getByRole('button', { name: /^add/i }).click()
+    await expect(dialog.getByLabel('Product', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+    await look('the form for adding by hand, with errors')
+    await close()
+
+    await page.goto('/plan')
+    await expect(page.getByRole('article').first()).toBeVisible()
+    await look('the plan')
+    await page.goto('/history')
+    await expect(page.getByRole('article')).toHaveCount(1)
+    await look('the history')
+
+    await page.goto(`/items/${items['card']}`)
+    await expect(page.locator('#prices').getByRole('listitem')).toHaveCount(3)
+    await look('an item')
+    await page.locator('#prices').getByRole('button', { name: /edit/i }).first().click()
+    await expect(dialog).toBeVisible()
+    await look('the form for a price')
+    await close()
+    await page.getByRole('button', { name: /delete/i }).click()
+    await expect(dialog).toBeVisible()
+    await look('the question before deleting')
+    await close()
+    await page.goto(`/items/${items['cable']}`)
+    await expect(page.getByRole('button', { name: /^same product/i })).toBeVisible()
+    await look('an item with a match to check')
+    await page.goto(`/items/${items['soldOut']}`)
+    await expect(page.locator('#prices').getByRole('listitem')).toHaveCount(2)
+    await look('an item that is sold out')
+    await page.goto(`/items/${items['camera']}`)
+    await expect(page.getByRole('button', { name: /enter price/i })).toBeVisible()
+    await look('an item without a price')
+    await page.goto(`/items/${items['filament']}`)
+    await expect(page.getByRole('button', { name: /variant/i })).toBeVisible()
+    await look('an item without a variant')
+    await page.getByRole('button', { name: /variant/i }).click()
+    await expect(dialog.getByRole('listitem')).toHaveCount(6)
+    await look('the variants')
+    await close()
+
+    await page.goto('/settings')
+    await expect(row(page, /Computersalg/)).toBeVisible()
+    await look('the settings')
+    await page.getByRole('button', { name: /edit.*computersalg/i }).click()
+    await expect(dialog).toBeVisible()
+    await look('the form for a shipping rule')
+    await close()
+
+    await page.goto(`/share?text=${encodeURIComponent(links.mouse)}`)
+    await expect(page.getByRole('main')).toContainText('proshop.dk')
+    await look('a shared link')
+    await page.goto('/share?text=nothing')
+    await expect(page.getByLabel(/product link/i)).toBeVisible()
+    await look('a share without a link')
+    await page.goto('/items/9999')
+    await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
+    await look('an item that does not exist')
+    await page.goto('/no-such-page')
+    await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
+    await look('an address that does not exist')
+  })
+}

@@ -44,13 +44,16 @@ func missing(what string, err error) error {
 type problem struct {
 	code    string
 	message string
-	retryAt time.Time // set if the shop asked for a pause
+	retryAt time.Time // set if the shop is left alone for a while
 }
 
 // describe explains an error from the connector of a shop or from package fetch.
 func (a *App) describe(shopID string, err error) problem {
 	var pause *fetch.BackoffError
 	switch {
+	case errors.As(err, &pause) && pause.Refused:
+		until := pause.Until.In(a.Location).Format("15:04")
+		return problem{CodeUnreachable, "The shop keeps refusing automated requests. Shopcom can try again after " + until + ".", pause.Until}
 	case errors.As(err, &pause):
 		until := pause.Until.In(a.Location).Format("15:04")
 		return problem{CodeUnreachable, "The shop asked for a pause. Shopcom can try again after " + until + ".", pause.Until}

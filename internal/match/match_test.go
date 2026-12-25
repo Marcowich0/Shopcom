@@ -68,6 +68,10 @@ func TestSameMPN(t *testing.T) {
 		{"Black", "Black", false},
 		{"10", "10", false},
 		{"0000", "0000", false},
+		{"128GB", "128 gb", false},
+		{"500 W", "500 W", false},
+		{"10300", "10300", true},
+		{"SC1113", "SC1113", true},
 	}
 	for _, tt := range tests {
 		if got := SameMPN(tt.a, tt.b); got != tt.want {
@@ -122,6 +126,7 @@ func TestCompare(t *testing.T) {
 	ironwolf := shop.Query{EAN: ironwolfEAN, Brand: "Seagate", MPN: "ST8000VN002", Name: "IRONWOLF 8TB NAS 3.5IN 5400RPM 6GB/S SATA 256MB"}
 	sandisk := shop.Query{EAN: sandiskEAN, Brand: "SANDISK", MPN: "SDSQQNR-128G-GN6IA", Name: "SANDISK High Endurance microSD/SD - 100MB/s - 128GB"}
 	meanwell := shop.Query{Brand: "mean well", MPN: "uhp-350-24", Name: "power supply ac dc 24v 14 6a"}
+	farnell := shop.Query{Brand: "mean well", MPN: "uhp-350-24", Name: "power supply ac dc 24v 14 6a"}
 	iphone := shop.Query{Name: "Apple iPhone 15 128GB Black", Brand: "Apple"}
 
 	tests := []struct {
@@ -139,9 +144,18 @@ func TestCompare(t *testing.T) {
 
 		// Rule 2.
 		{"farnell link against a made-up barcode", meanwell, shop.Product{EAN: shopEAN, Brand: "MEAN WELL", MPN: "UHP-350-24", Name: "Mean Well UHP-350-24 strømforsyning 350,4 W"}, Same, "part number"},
+		{"farnell's name against the real one at computersalg", shop.Query{Brand: "MEAN WELL", MPN: "UHP-350-24", Name: "Power Supply, AC-DC, 24V, 14.6A"},
+			shop.Product{EAN: shopEAN, Brand: "Mean Well", MPN: "UHP-350-24", Name: "MEAN WELL UHP-350-24 AC/DC strømforsyning 350,4 W 25,2 V/DC 14,6 A"}, Same, "part number"},
 		{"same mpn, barcodes differ", ironwolf, shop.Product{EAN: "0763649092088", Brand: "Seagate", MPN: "ST8000VN002", Name: "Seagate IronWolf ST8000VN002 8TB"}, Same, "part number"},
 		{"same mpn, barcodes and size differ", ironwolf, shop.Product{EAN: otherEAN, Brand: "Seagate", MPN: "ST8000VN002", Name: "Seagate IronWolf 4TB"}, Suggest, "8 TB and 4 TB"},
-		{"same mpn, only names differ", shop.Query{Brand: "Seagate", MPN: "ST8000VN002", Name: "IronWolf 8TB"}, shop.Product{Brand: "Seagate", MPN: "ST8000VN002", Name: "IronWolf 4TB"}, Same, "part number"},
+		{"same mpn, other size", shop.Query{Brand: "Bambu Lab", MPN: "PLA-01", Name: "PLA 1kg"}, shop.Product{Brand: "Bambu Lab", MPN: "PLA-01", Name: "PLA 250g"}, Suggest, "1 kg and 250 g"},
+		{"same mpn, other colour, one barcode", shop.Query{EAN: otherEAN, Brand: "Sony", MPN: "WH-1000XM4", Name: "Sony WH-1000XM4 Black"}, shop.Product{Brand: "Sony", MPN: "WH-1000XM4", Name: "Sony WH-1000XM4", Variant: "Silver"}, Suggest, "black and silver"},
+		{"a size as mpn", shop.Query{EAN: sandiskEAN, Brand: "SanDisk", MPN: "128GB", Name: "SanDisk High Endurance microSD 128GB"}, shop.Product{EAN: otherEAN, Brand: "SanDisk", MPN: "128 GB", Name: "SanDisk Cruzer Blade USB 128GB"}, Different, "barcodes"},
+
+		// Used goods are at most a suggestion.
+		{"refurbished, same barcode", ironwolf, shop.Product{EAN: ironwolfEAN, Name: "Seagate IronWolf 8TB (Refurbished)"}, Suggest, "Same barcode, but one of them is used"},
+		{"used, same mpn", ironwolf, shop.Product{Brand: "Seagate", MPN: "ST8000VN002", Name: "Brugt: Seagate IronWolf 8TB"}, Suggest, "part number, but one of them is used"},
+		{"used variant", ironwolf, shop.Product{EAN: ironwolfEAN, Name: "Seagate IronWolf 8TB", Variant: "Used: 8 TB"}, Suggest, "used"},
 		{"same mpn, brand missing", meanwell, shop.Product{MPN: "UHP-350-24", Name: "UHP-350-24"}, Suggest, "brand"},
 		{"same mpn, brands differ", meanwell, shop.Product{Brand: "Traco", MPN: "UHP-350-24", Name: "Power supply"}, Suggest, "Traco"},
 		{"same short mpn, brands differ", shop.Query{Brand: "Lego", MPN: "10300", Name: "DeLorean"}, shop.Product{Brand: "Bosch", MPN: "10300", Name: "Drill"}, Different, "brands"},
@@ -149,6 +163,11 @@ func TestCompare(t *testing.T) {
 		// Similar part numbers are not matches.
 		{"one digit more", ironwolf, shop.Product{Brand: "Seagate", MPN: "ST8000VN0022", Name: "Seagate IronWolf 8TB NAS 3.5\" 7200RPM SATA 256MB"}, Different, "ST8000VN0022"},
 		{"same series, similar name", sandisk, shop.Product{EAN: otherEAN, Brand: "SanDisk", MPN: "SDSQQNR-064G-GN6IA", Name: "SanDisk High Endurance microSD"}, Different, "part numbers"},
+		{"unit written oddly, mpn in the name", farnell, shop.Product{Brand: "MEAN WELL", Name: "Mean Well UHP-350-24 strømforsyning 24V 14,6A 350W"}, Suggest, "in the name"},
+		{"the same, with the shop's own number", farnell, shop.Product{Brand: "MEAN WELL", MPN: "9150907", Name: "Mean Well UHP-350-24 strømforsyning 24V 14,6A 350W"}, Suggest, "in the name"},
+		{"usb versions, mpn in the name", shop.Query{Brand: "SanDisk", MPN: "SDCZ430-128G-G46", Name: "SanDisk Ultra Fit 128GB USB 3.1"}, shop.Product{Brand: "SanDisk", Name: "SanDisk Ultra Fit SDCZ430-128G-G46 128GB USB 3.2"}, Suggest, "in the name"},
+		{"mpn before a slash", ironwolf, shop.Product{Brand: "Seagate", Name: "Harddisk ST8000VN002/256MB"}, Suggest, "in the name"},
+		{"accessory that names the mpn", shop.Query{Brand: "Sony", MPN: "WH-1000XM4", Name: "Sony WH-1000XM4 Black"}, shop.Product{Name: "Ørepuder til Sony WH-1000XM4 hvid"}, Different, "colour"},
 		{"suffix", ironwolf, shop.Product{Brand: "Seagate", MPN: "ST8000VN002-2ZM188", Name: "Seagate IronWolf 8TB"}, Suggest, "longer"},
 		{"suffix, other barcode", ironwolf, shop.Product{EAN: otherEAN, Brand: "Seagate", MPN: "ST8000VN002-2ZM188", Name: "Seagate IronWolf 8TB"}, Different, "part numbers"},
 		{"separators", meanwell, shop.Product{Brand: "Mean Well", MPN: "UHP35024", Name: "Power supply"}, Suggest, "written"},
@@ -194,6 +213,17 @@ func TestCompare(t *testing.T) {
 	}
 }
 
+func TestUsed(t *testing.T) {
+	for name, want := range map[string]bool{
+		"Used: Disk": true, "Disk (brugt)": true, "Disk - B-vare": true, "DEMO skærm": true, "iPhone, renoveret": true,
+		"Disk": false, "Demolition hammer": false, "Unused stamps": false, "": false,
+	} {
+		if got := Used(name); got != want {
+			t.Errorf("Used(%q) = %v", name, got)
+		}
+	}
+}
+
 func TestConflict(t *testing.T) {
 	tests := []struct{ a, b, want string }{
 		{"IronWolf 8TB 256MB", "IronWolf 8 TB", ""},
@@ -208,6 +238,8 @@ func TestConflict(t *testing.T) {
 		{"Router USB 3.0", "Router USB 2.0", "different model: usb 3.0 and usb 2.0"},
 		{"Filament 1kg", "Filament 1000 g", ""},
 		{"Filament 1kg", "Filament 250g", "different weight: 1 kg and 250 g"},
+		{"PSU 24V", "PSU 25,2 V/DC", ""},
+		{"PSU 24V", "PSU 28V", "different voltage: 24 V and 28 V"},
 		{"Adapter 5V 3A", "Adapter 5V 2A", "different current: 3 A and 2 A"},
 		{"Batteri 2000mAh", "Batteri 2,5Ah", "different battery capacity: 2000 mAh and 2.5 Ah"},
 	}

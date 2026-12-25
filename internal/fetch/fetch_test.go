@@ -9,6 +9,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"testing/synctest"
@@ -414,6 +415,83 @@ func TestBackoff(t *testing.T) {
 			t.Errorf("absurd Retry-After: %v", got)
 		}
 	})
+}
+
+func TestForbidden(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		var next *http.Response
+		sent := 0
+		c := newClient(Options{MinInterval: time.Second}, answer(func(*http.Request) *http.Response { sent++; return next }))
+		// try asks once and returns the cooldown it meets, or nil if a request was sent.
+		try := func(res *http.Response, opts ...Option) *BackoffError {
+			t.Helper()
+			next = res
+			before := sent
+			_, err := c.Get(context.Background(), "https://a.example/", opts...)
+			var be *BackoffError
+			if errors.As(err, &be) == (sent != before) {
+				t.Fatalf("%v, with %d requests", err, sent-before)
+			}
+			if be == nil && res.StatusCode == 403 && !errors.Is(err, shop.ErrBlocked) {
+				t.Fatalf("got %v", err)
+			}
+			return be
+		}
+		cooldown := func(want time.Duration, refused bool) {
+			t.Helper()
+			be := try(reply(200, ""))
+			if be == nil {
+				t.Fatalf("no cooldown, want %v", want)
+			}
+			if got := time.Until(be.Until); got != want || be.Refused != refused {
+				t.Fatalf("cooldown %v, refused %v, want %v, %v", got, be.Refused, want, refused)
+			}
+			time.Sleep(want)
+		}
+
+		// Two can be about single pages, and an answer in between starts over.
+		for _, code := range []int{403, 403, 200, 403, 404, 403, 403, 403} {
+			if be := try(reply(code, "")); be != nil {
+				t.Fatalf("after %d: %v", code, be)
+			}
+		}
+		for _, minutes := range []time.Duration{1, 2, 4, 8, 16, 32, 60, 60} {
+			cooldown(minutes*time.Minute, true)
+			try(reply(403, ""))
+		}
+		cooldown(time.Hour, true)
+		try(reply(200, ""))
+
+		try(reply(403, "3600"))
+		cooldown(time.Hour, false)
+		try(reply(500, "90"))
+		cooldown(90*time.Second, false)
+		try(reply(200, "90"))
+
+		for range 5 { // about the key
+			if be := try(reply(403, ""), WithKey()); be != nil {
+				t.Fatal(be)
+			}
+		}
+		if be := try(reply(200, "")); be != nil {
+			t.Error(be)
+		}
+	})
+}
+
+func TestPaceKey(t *testing.T) {
+	for _, group := range [][]string{
+		{"https://www.computersalg.dk/i/1", "http://computersalg.dk", "https://www.csmegastore.dk/i/1", "https://CSMEGASTORE.dk./"},
+		{"https://www.proshop.dk/", "https://proshop.dk:443/"},
+	} {
+		for _, link := range group {
+			a, _ := url.Parse(group[0])
+			b, _ := url.Parse(link)
+			if paceKey(a) != paceKey(b) {
+				t.Errorf("%s and %s are paced apart", a, b)
+			}
+		}
+	}
 }
 
 // A request that was already waiting must not be sent once the host refuses.

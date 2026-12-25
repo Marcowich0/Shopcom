@@ -309,7 +309,7 @@ func TestSearchAgainstBruteForce(t *testing.T) {
 		if len(items) == 0 {
 			continue
 		}
-		sc, err := newScale(in)
+		sc, err := newScale(items, in.Rules)
 		if err != nil {
 			t.Fatal(err)
 		}

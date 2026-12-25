@@ -136,6 +136,7 @@ func (p pricer) stated(r shop.ShippingRule) (rule plan.Rule, ok bool) {
 		from, ok = p.dkk(*r.FreeFrom, true)
 		rule.FreeFrom = &from
 	}
+	rule.Estimate = r.Unconfirmed
 	return rule, ok
 }
 

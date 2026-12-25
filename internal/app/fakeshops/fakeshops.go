@@ -69,7 +69,7 @@ func Internet(farnellKey func() string) app.Internet {
 		Shipping: map[string]shop.ShippingRule{
 			"power":        fixed(39_00, 499_00),
 			"computersalg": fixed(49_00, 400_00),
-			"bambulab":     {Fee: shop.Money{Minor: 10_00, Currency: "EUR"}, FreeFrom: &shop.Money{Minor: 55_00, Currency: "EUR"}},
+			"bambulab":     {Fee: shop.Money{Minor: 10_00, Currency: "EUR"}, FreeFrom: &shop.Money{Minor: 55_00, Currency: "EUR"}, Unconfirmed: true},
 		},
 		Keys: map[string]string{farnell: farnell},
 	}

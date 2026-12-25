@@ -22,7 +22,9 @@ package extract
 
 import (
 	"bytes"
+	"math"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"golang.org/x/net/html"
@@ -39,6 +41,7 @@ type Page struct {
 	base   *url.URL
 	jsonLD []Object
 	byID   map[string]Object
+	left   int // how many more objects Objects may return, see maxObjects
 }
 
 // Parse reads body, which must be UTF-8, fetched from u.
@@ -47,7 +50,7 @@ func Parse(body []byte, u *url.URL) (*Page, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Page{Root: root, URL: u, base: u}
+	p := &Page{Root: root, URL: u, base: u, left: maxObjects}
 	if b := p.Find(func(n *html.Node) bool { return n.DataAtom == atom.Base && Attr(n, "href") != "" }); len(b) > 0 {
 		if abs, err := u.Parse(Attr(b[0], "href")); err == nil && abs.Host != "" {
 			p.base = abs
@@ -103,22 +106,31 @@ func HasClass(n *html.Node, class string) bool {
 // other blocks are separated by a space.
 func Text(n *html.Node) string {
 	var b strings.Builder
-	writeText(&b, n)
+	writeText(&b, n, math.MaxInt)
 	return squeeze(b.String())
 }
 
 // Text returns the visible text of the whole page on one line.
 func (p *Page) Text() string { return Text(p.Root) }
 
-func writeText(b *strings.Builder, n *html.Node) {
+// writeText writes about limit bytes at most.
+func writeText(b *strings.Builder, n *html.Node, limit int) {
+	if b.Len() >= limit {
+		return
+	}
 	switch n.Type {
 	case html.TextNode:
-		b.WriteString(n.Data)
+		b.WriteString(n.Data[:min(len(n.Data), limit-b.Len())])
 		return
 	case html.ElementNode:
 		switch n.DataAtom {
 		case atom.Script, atom.Style, atom.Noscript, atom.Template, atom.Head:
 			return
+		case atom.Sup:
+			// 351<sup>95</sup> is how shops write 351,95.
+			if endsInDigit(b.String()) && twoDigits.MatchString(Text(n)) {
+				b.WriteByte(',')
+			}
 		}
 	}
 	block := n.Type == html.ElementNode && !inline[n.DataAtom]
@@ -126,12 +138,16 @@ func writeText(b *strings.Builder, n *html.Node) {
 		b.WriteByte(' ')
 	}
 	for c := range n.ChildNodes() {
-		writeText(b, c)
+		writeText(b, c, limit)
 	}
 	if block {
 		b.WriteByte(' ')
 	}
 }
+
+var twoDigits = regexp.MustCompile(`^[0-9]{2}$`)
+
+func endsInDigit(s string) bool { return s != "" && '0' <= s[len(s)-1] && s[len(s)-1] <= '9' }
 
 var inline = map[atom.Atom]bool{
 	atom.A: true, atom.Abbr: true, atom.B: true, atom.Bdi: true, atom.Em: true, atom.Font: true, atom.I: true,

@@ -170,7 +170,7 @@ func (w *world) start() {
 			},
 			Shipping: map[string]shop.ShippingRule{
 				"computersalg": {Fee: shop.Money{Minor: 4900, Currency: "DKK"}, FreeFrom: &shop.Money{Minor: 40000, Currency: "DKK"}},
-				"bambulab":     {Fee: shop.Money{Minor: 1000, Currency: "EUR"}},
+				"bambulab":     {Fee: shop.Money{Minor: 1000, Currency: "EUR"}, Unconfirmed: true},
 			},
 			Keys: map[string]string{"farnell": "farnell"},
 		},

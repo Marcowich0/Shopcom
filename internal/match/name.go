@@ -20,6 +20,19 @@ type name struct {
 type trait struct {
 	text string
 	size *big.Rat // nil if it is not a measure
+	// slack is how many percent two sizes may be apart and still be the same.
+	slack int64
+}
+
+// slack is 3 % for most measures, since 1 TB is also 1024 GB. For electrical ones it is
+// 10 %, since some shops give what a power supply is sold as, 24 V, and others the most
+// it can do, 25.2 V.
+func slack(kind string) int64 {
+	switch kind {
+	case "power", "voltage", "current":
+		return 10
+	}
+	return 3
 }
 
 // units gives each unit a kind and how many base units it is.
@@ -55,7 +68,20 @@ var editions = map[string]bool{
 // addOns are words that tell an accessory from the thing it is for.
 var addOns = map[string]bool{
 	"til": true, "for": true, "kompatibel": true, "compatible": true, "cover": true, "case": true, "etui": true,
-	"refurbished": true, "brugt": true, "renoveret": true,
+}
+
+// usedWords say that a product is not new.
+var usedWords = map[string]bool{
+	"used": true, "brugt": true, "brugte": true, "genbrugt": true, "refurbished": true, "refurb": true, "renoveret": true,
+	"renewed": true, "reconditioned": true, "recertified": true, "istandsat": true, "pre-owned": true, "preowned": true,
+	"open-box": true, "demo": true, "demovare": true, "returvare": true, "b-vare": true, "b-grade": true,
+	"damaged": true, "beskadiget": true,
+}
+
+// Used reports whether a name says that the product is used, refurbished or damaged.
+// Package extract makes sure that the name does, if the page only says so in its data.
+func Used(name string) bool {
+	return slices.ContainsFunc(token.FindAllString(strings.ToLower(name), -1), func(w string) bool { return usedWords[w] })
 }
 
 // filler words say nothing about which product it is.
@@ -78,7 +104,7 @@ var (
 
 // maxName is far longer than any real name, and keeps a hostile page from costing
 // time.
-const maxName = 500
+const maxName = 700
 
 func parseName(s string) name {
 	n := name{words: map[string]bool{}, traits: map[string][]trait{}}
@@ -97,7 +123,7 @@ func parseName(s string) name {
 		size, ok := new(big.Rat).SetString(strings.Replace(value, ",", ".", 1))
 		if ok {
 			text := strings.Replace(value, ",", ".", 1) + " " + unitText(s[m[6]:m[7]])
-			n.add(unit.kind, trait{text: text, size: size.Mul(size, unit.size)})
+			n.add(unit.kind, trait{text: text, size: size.Mul(size, unit.size), slack: slack(unit.kind)})
 			n.words[unit.kind+size.RatString()] = true
 		}
 		s = s[:m[4]] + " ; " + s[m[7]:]
@@ -150,16 +176,15 @@ func (n name) add(kind string, t trait) {
 	n.traits[kind] = append(n.traits[kind], t)
 }
 
-// same compares traits. Measures may be 3 % apart, since 350 W is also sold as
-// 350.4 W and 1 TB as 1024 GB.
+// same compares traits. Measures may be a little apart, see slack.
 func (t trait) same(o trait) bool {
 	if t.size == nil || o.size == nil {
 		return t.text == o.text
 	}
 	diff := new(big.Rat).Sub(t.size, o.size)
-	limit := new(big.Rat).Mul(big.NewRat(3, 100), o.size)
+	limit := new(big.Rat).Mul(big.NewRat(t.slack, 100), o.size)
 	if t.size.Cmp(o.size) > 0 {
-		limit.Mul(big.NewRat(3, 100), t.size)
+		limit.Mul(big.NewRat(t.slack, 100), t.size)
 	}
 	return diff.Abs(diff).Cmp(limit) <= 0
 }
@@ -224,12 +249,18 @@ func similarity(a, b name) int {
 		return 0
 	}
 	score := 70*shared/min(sa, sb) + 30*shared/(sa+sb-shared)
-	for _, special := range []map[string]bool{editions, addOns} {
-		for w := range special {
-			if a.words[w] != b.words[w] {
-				return score * 7 / 10
-			}
-		}
+	if differ(editions, a, b) || differ(addOns, a, b) || differ(usedWords, a, b) {
+		return score * 7 / 10
 	}
 	return score
+}
+
+// differ reports whether only one of the names has one of words.
+func differ(words map[string]bool, a, b name) bool {
+	for w := range words {
+		if a.words[w] != b.words[w] {
+			return true
+		}
+	}
+	return false
 }

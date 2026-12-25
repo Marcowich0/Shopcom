@@ -10,9 +10,24 @@ import (
 	"golang.org/x/net/html/atom"
 )
 
+const (
+	// Objects can refer to each other, so a small page could describe millions of
+	// offers. These limits are far above what any real product page has.
+
+	// maxObjects is how many objects are followed for one reading of the products.
+	maxObjects = 20_000
+	// maxList and maxText cut lists and texts in the data.
+	maxList = 1000
+	maxText = 10_000
+)
+
 // Object is one schema.org object, from JSON-LD or microdata. Values are string,
-// json.Number, bool, nil, []any or map[string]any. Its types are under "@type".
+// Visible, json.Number, bool, nil, []any or map[string]any. Its types are under "@type".
 type Object map[string]any
+
+// Visible is a microdata value that is the text people see on the page, and not an
+// attribute made for machines. "2.843" is then 2843.
+type Visible string
 
 // Is reports whether o has one of the given schema.org types, such as "Product".
 func (o Object) Is(types ...string) bool {
@@ -51,9 +66,12 @@ func (o Object) Objects(key string) []Object {
 }
 
 // Objects returns the objects of o under key. An object that is only a reference,
-// {"@id": "..."}, is replaced by the JSON-LD object with that ID.
+// {"@id": "..."}, is replaced by the JSON-LD object with that ID. After maxObjects it
+// returns nothing.
 func (p *Page) Objects(o Object, key string) []Object {
 	out := o.Objects(key)
+	out = out[:min(len(out), p.left)]
+	p.left -= len(out)
 	for i, c := range out {
 		out[i] = p.follow(c)
 	}
@@ -90,6 +108,8 @@ func scalar(v any) string {
 	switch v := v.(type) {
 	case string:
 		return clean(v)
+	case Visible:
+		return clean(string(v))
 	case json.Number:
 		return v.String()
 	case map[string]any: // {"@value": "...", "@language": "da"}
@@ -124,10 +144,32 @@ func (p *Page) readJSONLD() {
 			continue
 		}
 		for _, v := range decodeSloppy(n.FirstChild.Data) {
+			v = shorten(v)
 			p.indexIDs(v)
 			p.jsonLD = flatten(p.jsonLD, v)
 		}
 	}
+}
+
+// shorten cuts long lists and texts anywhere in v.
+func shorten(v any) any {
+	switch v := v.(type) {
+	case string:
+		if len(v) > maxText {
+			return strings.ToValidUTF8(v[:maxText], "")
+		}
+	case []any:
+		v = v[:min(len(v), maxList)]
+		for i := range v {
+			v[i] = shorten(v[i])
+		}
+		return v
+	case map[string]any:
+		for k := range v {
+			v[k] = shorten(v[k])
+		}
+	}
+	return v
 }
 
 // indexIDs remembers every object that has an @id and more than that.
@@ -243,13 +285,27 @@ func repair(s string) string {
 			i += skipTo(rest, "-->")
 		case strings.HasPrefix(rest, "/*"):
 			i += skipTo(rest, "*/")
-		case c == ',' && strings.IndexAny(strings.TrimLeft(rest[1:], " \t\r\n"), "}]") == 0:
+		case c == ',' && closes(rest[1:]):
 			// Drop it.
 		default:
 			b.WriteByte(c)
 		}
 	}
 	return b.String()
+}
+
+// closes reports whether the next thing in s is the end of an object or list.
+func closes(s string) bool {
+	for i := range len(s) {
+		switch s[i] {
+		case ' ', '\t', '\r', '\n':
+		case '}', ']':
+			return true
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 // skipTo returns the index of the last byte of end in s, or of s if end is missing.
@@ -321,7 +377,7 @@ func microdataItem(scope *xhtml.Node) map[string]any {
 	return o
 }
 
-func microdataValue(n *xhtml.Node) string {
+func microdataValue(n *xhtml.Node) any {
 	// content is only standard on <meta>, but shops use it everywhere.
 	if v, ok := attr(n, "content"); ok {
 		return v
@@ -342,5 +398,7 @@ func microdataValue(n *xhtml.Node) string {
 	if v, ok := attr(n, key); ok {
 		return v
 	}
-	return Text(n)
+	var b strings.Builder
+	writeText(&b, n, maxText)
+	return Visible(squeeze(strings.ToValidUTF8(b.String(), "")))
 }

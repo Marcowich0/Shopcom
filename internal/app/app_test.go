@@ -1002,6 +1002,46 @@ func TestPlan(t *testing.T) {
 	}
 }
 
+func TestPlanMarksEstimatedShipping(t *testing.T) {
+	w := newWorld(t)
+	stated := card
+	stated.Shipping = dkk(3900)
+	w.proshop.put(stated)
+	w.add(cardLink)
+	if o := w.plan().Orders[0]; o.ShippingSource != "page" || o.ShippingDKK != 3900 || o.ShippingEstimate {
+		t.Errorf("just read: %+v", o)
+	}
+
+	// Nobody has confirmed the shop's own rule until Marc sets one.
+	if _, _, err := w.Add(t.Context(), NewItem{Name: "PLA", ShopID: "bambulab", PriceDKK: ptr[int64](15000)}); err != nil {
+		t.Fatal(err)
+	}
+	bambu := func() PlanOrder {
+		t.Helper()
+		p, err := w.Plan(t.Context())
+		if err != nil || len(p.Groups) != 2 {
+			t.Fatal(p, err)
+		}
+		return p.Groups[1].Orders[0]
+	}
+	if o := bambu(); o.ShippingSource != "rule" || !o.ShippingEstimate || !o.Estimate {
+		t.Errorf("the shop's rule: %+v", o)
+	}
+	if _, err := w.SetShipping(t.Context(), "bambulab", ptr[int64](7500), nil); err != nil {
+		t.Fatal(err)
+	}
+	if o := bambu(); o.ShippingDKK != 7500 || o.ShippingEstimate {
+		t.Errorf("Marc's rule: %+v", o)
+	}
+
+	// What the page said more than 48 hours ago may have changed.
+	w.proshop.fail(cardLink, shop.ErrBlocked)
+	w.pass(49 * time.Hour)
+	if o := w.plan().Orders[0]; o.ShippingDKK != 3900 || !o.ShippingEstimate {
+		t.Errorf("read long ago: %+v", o)
+	}
+}
+
 // --- Offers by link ---
 
 func TestAddOffer(t *testing.T) {

@@ -14,9 +14,10 @@
 //     Proxy settings in the environment are ignored.
 //   - One request at a time per host, with a pause after each. Redirects count as
 //     requests. www.shop.dk and shop.dk are one host.
-//   - After 429 or 503, that host is left alone for as long as it asks. Calls in the
-//     meantime fail at once with a *BackoffError that says until when. The cooldown
-//     lives in memory only.
+//   - After 429 or 503, or any other error with a Retry-After, that host is left alone
+//     for as long as it asks. After three refusals (403) in a row it is left alone too,
+//     longer each time. Calls in the meantime fail at once with a *BackoffError that
+//     says until when. The cooldown lives in memory only.
 //   - The body is read in full, up to a limit counted after decompression, and text
 //     is converted to UTF-8. Gzipped files, such as sitemap.xml.gz, are unpacked.
 //
@@ -76,9 +77,15 @@ var (
 type BackoffError struct {
 	Host  string
 	Until time.Time
+	// Refused means that the shop did not ask for a pause, but refused several
+	// requests in a row.
+	Refused bool
 }
 
 func (e *BackoffError) Error() string {
+	if e.Refused {
+		return fmt.Sprintf("%s refuses requests and is left alone until %s", e.Host, e.Until.UTC().Format(time.RFC3339))
+	}
 	return fmt.Sprintf("%s asked for a pause until %s", e.Host, e.Until.UTC().Format(time.RFC3339))
 }
 
@@ -179,12 +186,19 @@ func Timeout(d time.Duration) Option {
 	return func(r *request) { r.timeout = d }
 }
 
+// WithKey says that the request holds an API key. A refusal (403) is then about the key,
+// and does not count towards leaving the host alone.
+func WithKey() Option {
+	return func(r *request) { r.keyed = true }
+}
+
 type request struct {
 	method   string
 	body     []byte
 	header   http.Header
 	maxBytes int64
 	timeout  time.Duration
+	keyed    bool
 }
 
 // Get fetches rawURL.
@@ -272,9 +286,15 @@ func (c *Client) hop(ctx context.Context, u *url.URL, r request) (_ *Response, n
 
 	switch res.StatusCode {
 	case http.StatusTooManyRequests, http.StatusServiceUnavailable:
-		return nil, nil, h.refused(res.Header)
+		return nil, nil, h.busy(res.Header)
+	case http.StatusForbidden:
+		h.forbidden(res.Header, r.keyed)
+	default:
+		h.answered()
+		if res.StatusCode >= 400 {
+			h.pause(res.Header)
+		}
 	}
-	h.answered()
 
 	switch res.StatusCode {
 	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther,

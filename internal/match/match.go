@@ -13,13 +13,15 @@
 //  1. Same real barcode: Same. See Barcode for what is real.
 //  2. Same brand and same MPN: Same, also if the barcodes differ. A manufacturer's
 //     part number is one product, while the same part often has several barcodes, for
-//     regions and packaging. There is one exception: if the barcodes differ and the
-//     names also contradict each other, such as 64 GB and 128 GB, the shop has put a
-//     series in the MPN field, and it becomes a suggestion.
+//     regions and packaging. There is one exception: if the names contradict each
+//     other, such as 64 GB and 128 GB or black and silver, a shop has put a series in
+//     the MPN field, and it becomes a suggestion.
 //  3. Clearly another product: Different, so that search noise is not shown. That is
 //     when the part numbers or the brands differ, the names contradict each other on
 //     size, colour or model, or the names have too little in common.
 //  4. Anything else: Suggest.
+//
+// If one of the two is used or refurbished, it is never Same, only Suggest.
 //
 // Same is only ever given by rules 1 and 2. Everything about names only decides
 // between Suggest and Different.
@@ -55,6 +57,14 @@ const (
 
 // Compare compares the product wanted with one found at a shop.
 func Compare(want shop.Query, got shop.Product) Result {
+	r := compare(want, got)
+	if r.Verdict == Same && (Used(want.Name) || Used(got.Name+" "+got.Variant)) {
+		return Result{Suggest, r.Reason + ", but one of them is used or refurbished"}
+	}
+	return r
+}
+
+func compare(want shop.Query, got shop.Product) Result {
 	wantCode, wantReal := Barcode(want.EAN)
 	gotCode, gotReal := Barcode(got.EAN)
 	if wantReal && gotReal && wantCode == gotCode {
@@ -69,8 +79,8 @@ func Compare(want shop.Query, got shop.Product) Result {
 	sameBrand := SameBrand(want.Brand, got.Brand)
 	if SameMPN(want.MPN, got.MPN) {
 		switch {
-		case sameBrand && otherCode && contradiction != "":
-			return Result{Suggest, "Same brand and part number, but another barcode and " + contradiction}
+		case sameBrand && contradiction != "":
+			return Result{Suggest, "Same brand and part number, but " + contradiction}
 		case sameBrand:
 			return Result{Same, "Same brand and part number"}
 		case want.Brand == "" || got.Brand == "":
@@ -84,6 +94,12 @@ func Compare(want shop.Query, got shop.Product) Result {
 	if want.Brand != "" && got.Brand != "" && !sameBrand && !mentions(got.Name, want.Brand) && !mentions(want.Name, got.Brand) {
 		return Result{Different, "Different brands: " + want.Brand + " and " + got.Brand}
 	}
+
+	// The part number says more than details that shops write in their own way. If the
+	// names contradict each other, though, one with "til" or "case" is an accessory.
+	const inName = "The part number is in the name"
+	named := (mentionsMPN(got.Name, want.MPN) || mentionsMPN(want.Name, got.MPN)) &&
+		(contradiction == "" || !differ(addOns, a, b))
 
 	if usableMPN(want.MPN) && usableMPN(got.MPN) {
 		switch compareMPN(want.MPN, got.MPN) {
@@ -101,11 +117,11 @@ func Compare(want shop.Query, got shop.Product) Result {
 		if otherCode {
 			return Result{Different, "Different barcodes and part numbers"}
 		}
+		if named {
+			return Result{Suggest, inName}
+		}
 		if contradiction != "" {
 			return Result{Different, capital(contradiction)}
-		}
-		if mentionsMPN(got.Name, want.MPN) || mentionsMPN(want.Name, got.MPN) {
-			return Result{Suggest, "The part number is in the name"}
 		}
 		if alike < high {
 			return Result{Different, "Different part numbers: " + want.MPN + " and " + got.MPN}
@@ -113,12 +129,12 @@ func Compare(want shop.Query, got shop.Product) Result {
 		return Result{Suggest, "Very similar name, but another part number"}
 	}
 
+	// One side has no part number. It may still be in the name.
+	if named {
+		return Result{Suggest, inName}
+	}
 	if contradiction != "" {
 		return Result{Different, capital(contradiction)}
-	}
-	// One side has no part number. It may still be in the name.
-	if usableMPN(want.MPN) && mentionsMPN(got.Name, want.MPN) || usableMPN(got.MPN) && mentionsMPN(want.Name, got.MPN) {
-		return Result{Suggest, "The part number is in the name"}
 	}
 	switch {
 	case otherCode && alike < high:
@@ -175,12 +191,15 @@ func mentions(name, brand string) bool {
 // ones are too likely to mean something else.
 func mentionsMPN(name, mpn string) bool {
 	key := mpnKey(mpn)
-	if len(compact(mpn)) < 5 {
+	if !usableMPN(mpn) || len(compact(mpn)) < 5 {
 		return false
 	}
-	for _, w := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(" ,;()[]|\u00a0", r) }) {
-		if mpnKey(w) == key {
-			return true
+	// A slash can separate two things, or be a part of the number.
+	for _, separators := range []string{" ,;()[]|\u00a0", " ,;()[]|\u00a0/:"} {
+		for _, w := range strings.FieldsFunc(name, func(r rune) bool { return strings.ContainsRune(separators, r) }) {
+			if mpnKey(w) == key {
+				return true
+			}
 		}
 	}
 	return false

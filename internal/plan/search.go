@@ -45,13 +45,13 @@ type solution struct {
 }
 
 // solve finds the cheapest way to buy items. The starts are known plans to begin
-// from. Only plans with a packed cost below cutoff are considered. If the context
+// from. Only plans with a cost, packed with sc, below cutoff are considered. If the context
 // ends, the result is the best plan found, with proven set to false.
-func (pl *planner) solve(items []entry, starts [][]int, cutoff int64, prices []float64) solution {
+func (pl *planner) solve(items []entry, sc scale, starts [][]int, cutoff int64, prices []float64) solution {
 	if len(items) == 0 {
 		return solution{proven: true}
 	}
-	p := newProblem(items, pl.rules, pl.scale)
+	p := newProblem(items, pl.rules, sc)
 	s := newSearch(p, cutoff, func() bool { return pl.ctx.Err() != nil })
 
 	first := make([]int32, p.items)

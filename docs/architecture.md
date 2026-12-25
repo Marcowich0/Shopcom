@@ -44,8 +44,16 @@ How the code is put together, and the decisions made where the spec left room.
   Rejected answers are remembered, so the offer is not suggested again.
 - **Manual prices** carry their date and are never overwritten by a refresh. If a
   refresh finds a different price, it is kept beside it and Marc is asked.
-- **Estimates.** A price not confirmed within 48 hours, and any shipping that does
-  not come from a rule Marc or the shop has stated, is marked as an estimate.
+- **Estimates.** A price not confirmed within 48 hours is marked as an estimate.
+  Shipping is marked when it is:
+  - the 50 kr. used when nothing is known
+  - from product pages, if a product in the order does not state it or has a price
+    that is itself an estimate
+  - from a shop's own rule that is `Unconfirmed`, meaning it was not read from the
+    shop itself, as for Bambu Lab, until Marc edits the rule
+
+  Shipping from any other rule, or stated by every product in the order and read
+  within 48 hours, is not marked.
 - **First password** comes from `SHOPCOM_INITIAL_PASSWORD`, used only while the
   database has none. After that it is changed in Settings.
 - **Cloudflare Access** is required by default: the server refuses to start without

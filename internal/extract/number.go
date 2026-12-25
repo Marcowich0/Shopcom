@@ -142,8 +142,15 @@ func truncate(s string, n int) string {
 }
 
 var (
-	outOfStock = regexp.MustCompile(`ikke på lager|\b0 (stk\.? )?på lager|udsolgt|ikke tilgængelig|udgået|restordre|not in stock|out of stock|sold out|unavailable`)
-	inStock    = regexp.MustCompile(`på lager|in stock|lagervare`)
+	outOfStock = regexp.MustCompile(`udsolgt|ikke tilgængelig|udgået|restordre|out of stock|sold out|unavailable` +
+		// "ikke længere på lager", "no longer in stock"
+		`|\b(?:ikke|ej)(?: \p{L}+){0,3} lager|\b(?:not|no longer|never)(?: \p{L}+){0,3} in stock` +
+		// "0 stk. på lager", "Antal på lager: 0"
+		`|\b0 (?:stk\.? )?(?:på lager|in stock)|(?:på lager|in stock): ?0(?:[^0-9.,–-]|$)` +
+		// "forventes på lager", "giv besked, når varen er på lager", "back in stock soon"
+		`|\b(?:forventes|forventet|ventes|kommer|snart|når|soon|expected|when)(?: \p{L}+){0,3} (?:på lager|in stock)` +
+		`|(?:på lager|in stock)(?: igen| again)? (?:snart|soon|(?:om|fra|den|d\.|i uge|uge|in|from|on)(?: den| d\.)? ?[0-9])`)
+	inStock = regexp.MustCompile(`på lager|in stock|lagervare`)
 )
 
 // ParseStock reads a schema.org availability ("https://schema.org/InStock"), a feed

@@ -1,0 +1,140 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# What each check does is in scripts/check.sh, which also runs on your own machine.
+#
+# This repository is public, so anyone's pull request can run code here:
+# - only GitHub's own runners, never one at home
+# - never pull_request_target, and no secrets
+# - nothing but reading, except in `publish`, which never runs for a pull request
+# - every action pinned to a full commit, because a tag can be moved to other code.
+#   Dependabot moves the commit and the comment together.
+permissions:
+  contents: read
+
+# A new push replaces the run of a pull request. On main a run is never cut short, and they
+# go one at a time, so an older image cannot replace a newer one.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  go:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - run: scripts/check.sh go
+        env:
+          # In memory. SQLite waits for the disk after every change otherwise.
+          TMPDIR: /dev/shm
+
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: scripts/check.sh web
+
+  e2e:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - run: scripts/check.sh e2e
+      # Only the fake shops and a throwaway password are in it.
+      - if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-report
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  repo:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # secrets are looked for in every commit
+      - run: scripts/check.sh repo
+
+  # Built without any cache, so nothing from an earlier run can end up in what ships.
+  image:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha256: ${{ steps.save.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: scripts/check.sh image
+      - name: Save the tested image
+        id: save
+        if: github.event_name == 'push'
+        run: |
+          docker save --output shopcom.tar shopcom:check
+          echo "sha256=$(sha256sum shopcom.tar | cut -d ' ' -f 1)" >> "$GITHUB_OUTPUT"
+      - if: github.event_name == 'push'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image
+          path: shopcom.tar
+          if-no-files-found: error
+          retention-days: 1
+
+  # Publishes the very image that `image` tried out. Runs no code from the repository.
+  publish:
+    needs: [go, web, e2e, repo, image]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: image
+      - name: Publish as latest and sha-<short>
+        env:
+          SHA256: ${{ needs.image.outputs.sha256 }}
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          echo "$SHA256  shopcom.tar" | sha256sum --check --strict
+          docker load --input shopcom.tar
+          docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
+          name=ghcr.io/${GITHUB_REPOSITORY,,}
+          for tag in "sha-${GITHUB_SHA::7}" latest; do
+            docker tag shopcom:check "$name:$tag"
+            docker push "$name:$tag"
+          done
+          docker logout ghcr.io

@@ -52,10 +52,11 @@ const (
 // The fee is only on the shipping policy, which robots.txt keeps programs away from.
 // It was read as a search engine shows it: "Denmark: purchases under €55: €10".
 var DefaultShipping = shop.ShippingRule{
-	Fee:      shop.Money{Minor: 10_00, Currency: "EUR"},
-	FreeFrom: &shop.Money{Minor: 55_00, Currency: "EUR"},
-	Source:   "https://eu.store.bambulab.com/policies/shipping-policy",
-	Checked:  "2026-12-25",
+	Fee:         shop.Money{Minor: 10_00, Currency: "EUR"},
+	FreeFrom:    &shop.Money{Minor: 55_00, Currency: "EUR"},
+	Unconfirmed: true,
+	Source:      "https://eu.store.bambulab.com/policies/shipping-policy",
+	Checked:     "2026-12-25",
 }
 
 // Connector reads the EU store.

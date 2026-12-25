@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Marcowich0/Shopcom/internal/match"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/store"
 )
@@ -381,15 +382,27 @@ func (a *App) saveRefresh(tx *store.Tx, i store.Item, o store.Offer, r reading, 
 			p.Stock = shop.StockUnknown // it is about all variants, not Marc's
 		}
 	}
-	hadPrice := o.Price != nil
+	hadPrice, wasNew := o.Price != nil, !isUsed(o)
 	if err := apply(tx, &o, p, r.partial, pr.now); err != nil {
 		return err
+	}
+	if wasNew && isUsed(o) && o.Source == store.FromSearch && o.State == store.Accepted {
+		// Shopcom accepted it by itself as new, so now Marc has to say.
+		_, answered, err := tx.Answer(o)
+		if err != nil {
+			return err
+		}
+		if !answered {
+			o.State, o.MatchReason = store.Suggested, "The shop now sells it as used or refurbished"
+		}
 	}
 	if hadPrice && p.Price == nil && o.ManualPrice == nil && o.Stock != shop.StockOut {
 		o.Error, o.ErrorCode = "The shop shows no price now. This is the last one seen.", CodeNotProduct
 	}
 	return errors.Join(tx.UpdateOffer(o), pr.record(tx, o))
 }
+
+func isUsed(o store.Offer) bool { return match.Used(o.Name) || match.Used(o.Variant) }
 
 // pickVariant returns the chosen variant of o out of a page that lists them all.
 func pickVariant(p shop.Product, o store.Offer) shop.Product {

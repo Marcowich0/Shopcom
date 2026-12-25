@@ -1,6 +1,7 @@
 package match
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 )
@@ -77,11 +78,14 @@ func compact(s string) string {
 	}, s)
 }
 
-// usableMPN reports whether s can identify a product. Shops also put "N/A", a colour
-// or a running number in the field.
+// onlySize matches a compact part number that is just a measure, such as "128GB".
+var onlySize = regexp.MustCompile(`^[0-9]{1,4}(?:MB|GB|TB|MM|CM|M|INCH|G|KG|ML|CL|L|W|KW|V|A|MA|MAH|AH|WH|PACK|PAK|STK|PCS)$`)
+
+// usableMPN reports whether s can identify a product. Shops also put "N/A", a colour,
+// a size or a running number in the field.
 func usableMPN(s string) bool {
 	c := compact(s)
-	return len(c) >= 3 && strings.ContainsAny(c, "0123456789") && strings.Trim(c, "0") != ""
+	return len(c) >= 3 && strings.ContainsAny(c, "0123456789") && strings.Trim(c, "0") != "" && !onlySize.MatchString(c)
 }
 
 // SameMPN reports whether two manufacturer part numbers are the same, ignoring only
