@@ -129,8 +129,8 @@ const bambu = `{"@context": "https://schema.org/", "@type": "ProductGroup", "nam
 
 func TestVariants(t *testing.T) {
 	const link = "https://eu.store.bambulab.com/products/pla-basic-filament"
-	white := shop.Variant{ID: "42911327846619", Name: "PLA Basic - Jade White / Refill / 1kg", URL: link + "?id=42911327846619", Image: "https://cdn.example/white.jpg", Price: &shop.Money{Minor: 1699, Currency: "EUR"}, Stock: shop.StockIn}
-	beige := shop.Variant{ID: "42911327977691", Name: "PLA Basic - Beige / Refill / 1kg", URL: link + "?id=42911327977691", Image: "https://cdn.example/beige.jpg", Price: &shop.Money{Minor: 1999, Currency: "EUR"}, Stock: shop.StockOut}
+	white := shop.Variant{ID: "42911327846619", Name: "Jade White / Refill / 1kg", URL: link + "?id=42911327846619", Image: "https://cdn.example/white.jpg", Price: &shop.Money{Minor: 1699, Currency: "EUR"}, Stock: shop.StockIn}
+	beige := shop.Variant{ID: "42911327977691", Name: "Beige / Refill / 1kg", URL: link + "?id=42911327977691", Image: "https://cdn.example/beige.jpg", Price: &shop.Money{Minor: 1999, Currency: "EUR"}, Stock: shop.StockOut}
 
 	check(t, page(t, link, ld(bambu)), shop.Product{
 		URL: link, Name: "PLA Basic", Brand: "Bambu Lab", Image: "https://cdn.example/white.jpg",
@@ -142,6 +142,80 @@ func TestVariants(t *testing.T) {
 		URL: beige.URL, Name: "PLA Basic", Brand: "Bambu Lab", Image: beige.Image, Variant: beige.Name,
 		Price: beige.Price, VATIncluded: true, Stock: shop.StockOut,
 	}, nil)
+}
+
+// Seen at cykelpartner.dk: the variants are offers with a SKU and no link.
+func TestVariantsWithoutLinks(t *testing.T) {
+	const link = "https://shop.dk/helmet"
+	body := ld(`{"@type":"Product","name":"Helmet","offers":[
+		{"@type":"Offer","sku":"S-1","name":"Helmet - Blue & white","price":"100","availability":"InStock"},
+		{"@type":"Offer","sku":"S-2","name":"Helmet - Pink","price":"120","availability":"InStock"}]}`)
+	list, err := page(t, link, body).ShopProduct()
+	if err != nil || list.Price != nil || len(list.Variants) != 2 || list.Variants[0].Name != "Blue & white" {
+		t.Fatalf("got %s, %v", show(list), err)
+	}
+	for i, price := range []int64{10000, 12000} {
+		v := list.Variants[i]
+		got, err := page(t, v.URL, body).ShopProduct()
+		if err != nil || got.Price == nil || got.Price.Minor != price || got.Variant != v.Name || got.URL != v.URL {
+			t.Errorf("%s: got %s, %v", v.URL, show(got), err)
+		}
+	}
+	got, err := page(t, link+"?utm_source=x&variant=S-2", body).ShopProduct()
+	if err != nil || got.Variant != "Pink" || got.URL != link+"#variant=S-2" {
+		t.Errorf("the shop's own parameter: got %s, %v", show(got), err)
+	}
+	got, err = page(t, link+"#variant=S-3", body).ShopProduct()
+	if err != nil || got.URL != link || len(got.Variants) != 2 || got.Variants[0].URL != link+"#variant=S-1" {
+		t.Errorf("a variant that is gone: got %s, %v", show(got), err)
+	}
+}
+
+// Seen at let-elektronik.dk.
+func TestShippingFromMetaTags(t *testing.T) {
+	const tags = `<meta property="product:shipping_cost:amount" content="52"><meta property="product:shipping_cost:currency" content="DKK">`
+	offer := func(more string) string {
+		return ld(`{"@type":"Product","name":"Kit","offers":{"@type":"Offer","price":"645.00","priceCurrency":"DKK"` + more + `}}`)
+	}
+	got, err := page(t, "https://shop.dk/kit", tags+offer("")).ShopProduct()
+	if err != nil || got.Shipping == nil || *got.Shipping != *dkk(5200) {
+		t.Errorf("got %s, %v", show(got), err)
+	}
+	got, _ = page(t, "https://shop.dk/kit", tags+offer(`,"shippingDetails":{"shippingRate":{"value":25,"currency":"DKK"}}`)).ShopProduct()
+	if got.Shipping == nil || *got.Shipping != *dkk(2500) {
+		t.Errorf("the structured data counts first: got %s", show(got))
+	}
+}
+
+// Some shops give every variant the SKU, the link and the name of the product.
+func TestVariantsThatLookAlike(t *testing.T) {
+	const link = "https://shop.dk/tee"
+	body := ld(`{"@type":"ProductGroup","name":"Tee","hasVariant":[
+		{"@type":"Product","sku":"T","name":"Tee","gtin":"4006825201031","url":"/tee","offers":{"@type":"Offer","price":"100"}},
+		{"@type":"Product","sku":"T","name":"Tee","gtin":"4006381333931","url":"/tee","offers":{"@type":"Offer","price":"120"}}]}`)
+	list, err := page(t, link, body).ShopProduct()
+	if err != nil || len(list.Variants) != 2 || list.Variants[1].ID != "4006381333931" || list.Variants[1].Name != "(4006381333931)" {
+		t.Fatalf("got %s, %v", show(list), err)
+	}
+	got, err := page(t, list.Variants[1].URL, body).ShopProduct()
+	if err != nil || got.Price == nil || got.Price.Minor != 12000 {
+		t.Errorf("got %s, %v", show(got), err)
+	}
+}
+
+func TestVariantName(t *testing.T) {
+	for _, c := range [][3]string{
+		{"PLA Basic", "PLA Basic - Jade White / Refill", "Jade White / Refill"},
+		{"Perfume 150 ml, Refill", "Perfume 150 ml, Refill 150 ml", "150 ml"},
+		{"PLA", "PLABasic", "PLABasic"},
+		{"Tee", "tee", ""},
+		{"Tee", "Default Title", ""},
+		{"Tee shirt", "Large", "Large"},
+	} {
+		if got := variantName(c[0], c[1]); got != c[2] {
+			t.Errorf("variantName(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
 }
 
 func TestVariantsAsOffers(t *testing.T) {

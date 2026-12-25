@@ -1,0 +1,383 @@
+import { useState } from 'react'
+import { Link } from 'react-router'
+import { changeItem, purchase, undoPurchase } from '../api/actions.ts'
+import { store, useData } from '../api/cache.ts'
+import type {
+  ItemsResponse,
+  Plan,
+  PlanComparison,
+  PlanGroup,
+  PlanLine,
+  PlanOrder,
+  PlanTip,
+  PlanUnavailable,
+} from '../api/types.ts'
+import { count, formatDate, formatDkk, formatDkkShort, keepUnits, shorten } from '../lib/format.ts'
+import {
+  Empty,
+  LoadError,
+  Loading,
+  Note,
+  PageHead,
+  Price,
+  ProductImage,
+  ShopLink,
+  Skeleton,
+  StaleNote,
+  StockLabel,
+} from '../ui/bits.tsx'
+import { Button } from '../ui/button.tsx'
+import { Icon } from '../ui/icons.tsx'
+import { toast, toastError } from '../ui/toast.ts'
+import { groupNames, savingOf, shippingText } from './plan-text.ts'
+
+export function PlanScreen() {
+  const { data, error, at } = useData<Plan>('/plan')
+  const items = useData<ItemsResponse>('/items')
+  const retry = () => void store.fetch('/plan')
+  const refresh = items.data?.refresh
+
+  if (!data) {
+    return (
+      <>
+        <PageHead title="Buying plan" />
+        {error ? <LoadError error={error} retry={retry} what="the buying plan" /> : <PlanSkeleton />}
+      </>
+    )
+  }
+
+  const groups = data.groups.filter((group) => group.orders.length > 0)
+  const unavailable = data.groups.flatMap((group) => group.unavailable)
+  return (
+    <>
+      <PageHead title="Buying plan">
+        {refresh?.running && (
+          <p className="page-status" role="status">
+            <span className="pulse" /> Checking prices, {refresh.done} of {refresh.total}. The plan may still change.
+          </p>
+        )}
+      </PageHead>
+      <StaleNote error={error} at={at} retry={retry} />
+      {groups.length === 0 && unavailable.length === 0 ? (
+        <Empty
+          title="Nothing to buy"
+          action={
+            <Link className="button" data-look="primary" to="/">
+              Go to the list
+            </Link>
+          }
+        >
+          The plan covers what is under Buy now on the list. Add something there, and the cheapest way to order it shows
+          up here.
+        </Empty>
+      ) : (
+        <>
+          {groups.length === 0 && <p className="section-text">Nothing can be ordered yet. This is what is missing.</p>}
+          {groups.map((group) => (
+            <GroupPlan key={group.group} group={group} alone={groups.length === 1} />
+          ))}
+          <Unavailable items={unavailable} />
+        </>
+      )}
+    </>
+  )
+}
+
+function GroupPlan({ group, alone }: { group: PlanGroup; alone: boolean }) {
+  const title = group.group === 'compare' ? 'Compared across shops' : groupNames[group.group]
+  return (
+    <section className="plan-group" aria-label={title}>
+      {alone && group.group === 'compare' ? (
+        <h2 className="hidden">{title}</h2>
+      ) : (
+        <header className="plan-group-head">
+          <h2>{title}</h2>
+          {group.group !== 'compare' && <p>Only sold by {groupNames[group.group]}, so it's ordered on its own.</p>}
+        </header>
+      )}
+      <div className="plan-orders">
+        {group.orders.map((order) => (
+          <OrderCard key={order.shopId} order={order} group={group} />
+        ))}
+      </div>
+      <div className="plan-side">
+        {(group.group === 'compare' || group.orders.length > 1) && <Total group={group} />}
+        {!group.proven && (
+          <Note>
+            <p>
+              There were too many combinations to check them all in time. This is the cheapest found, but a slightly
+              cheaper one may exist.
+            </p>
+          </Note>
+        )}
+        <Comparisons comparisons={group.comparisons} />
+        <Tips tips={group.tips} />
+      </div>
+    </section>
+  )
+}
+
+function Total({ group }: { group: PlanGroup }) {
+  const saving = savingOf(group)
+  return (
+    <div className="tag total">
+      <h3 className="tag-label">Total for {count(group.orders.length, 'order')}</h3>
+      <Price dkk={group.totalDkk} className="tag-total" />
+      {saving > 0 && <p className="total-saving">You save {formatDkkShort(saving)}</p>}
+      <dl className="total-parts">
+        <div>
+          <dt>Items</dt>
+          <dd>{formatDkk(group.itemsDkk)}</dd>
+        </div>
+        <div>
+          <dt>Shipping</dt>
+          <dd>{group.shippingDkk === 0 ? 'Free' : formatDkk(group.shippingDkk)}</dd>
+        </div>
+      </dl>
+      <p className="total-vat">
+        With VAT.{group.estimate && ' Some prices or shipping are estimates, marked below their shop.'}
+      </p>
+    </div>
+  )
+}
+
+function OrderCard({ order, group }: { order: PlanOrder; group: PlanGroup }) {
+  const [busy, setBusy] = useState(false)
+  const pieces = order.lines.reduce((sum, line) => sum + line.quantity, 0)
+
+  const buy = async () => {
+    setBusy(true)
+    try {
+      const made = await purchase(group.group, order.shopId)
+      toast(`${count(order.lines.length, 'item')} from ${order.shopName} moved to History.`, {
+        action: {
+          label: 'Undo',
+          run: () => void undoPurchase(made.id).then(() => toast('Back on the list.'), toastError),
+        },
+      })
+    } catch (error) {
+      setBusy(false)
+      toastError(error)
+      void store.fetch('/plan')
+    }
+  }
+
+  return (
+    <article className="sheet order" aria-labelledby={`order-${group.group}-${order.shopId}`}>
+      <header className="order-head">
+        <h3 id={`order-${group.group}-${order.shopId}`}>{order.shopName}</h3>
+        <Price dkk={order.totalDkk} />
+      </header>
+      <ul>
+        {order.lines.map((line) => (
+          <OrderLine key={line.itemId} line={line} shopName={order.shopName} />
+        ))}
+      </ul>
+      <dl className="order-sums">
+        <div>
+          <dt>{count(pieces, 'piece')}</dt>
+          <dd>{formatDkk(order.itemsDkk)}</dd>
+        </div>
+        <div>
+          <dt>
+            Shipping
+            <span className="order-shipping">{shippingText(order)}</span>
+          </dt>
+          <dd>{order.shippingDkk === 0 ? 'Free' : formatDkk(order.shippingDkk)}</dd>
+        </div>
+      </dl>
+      <footer className="order-foot">
+        <p>Ordered it at {order.shopName}?</p>
+        <Button look="primary" icon="check" busy={busy} writes onClick={() => void buy()}>
+          Purchased
+        </Button>
+      </footer>
+    </article>
+  )
+}
+
+function OrderLine({ line, shopName }: { line: PlanLine; shopName: string }) {
+  return (
+    <li className="order-line">
+      <ProductImage src={line.imageUrl} size="medium" />
+      <div className="order-line-text">
+        <Link to={`/items/${line.itemId}`} className="item-name">
+          {keepUnits(line.name)}
+        </Link>
+        <p className="order-line-facts">
+          <StockLabel stock={line.stock} delivery={line.delivery} />
+          {line.manual && line.priceAt && <span>Price typed {formatDate(line.priceAt)}</span>}
+          {line.estimate && !line.manual && (
+            <span className="estimate">
+              {line.priceAt ? `Estimate, price from ${formatDate(line.priceAt)}` : 'Estimate, old price'}
+            </span>
+          )}
+        </p>
+      </div>
+      {line.url && (
+        <ShopLink href={line.url} label={`Open at ${shopName}: ${line.name}`}>
+          Open<span className="on-computer"> at {shopName}</span>
+        </ShopLink>
+      )}
+      <div className="order-line-price">
+        <Price dkk={line.totalDkk} />
+        {line.quantity > 1 && (
+          <p>
+            {line.quantity} × {formatDkk(line.unitDkk)}
+          </p>
+        )}
+      </div>
+    </li>
+  )
+}
+
+function Comparisons({ comparisons }: { comparisons: PlanComparison[] }) {
+  if (comparisons.length === 0) return null
+  return (
+    <section className="side-block">
+      <h3>Compared with other ways</h3>
+      <ul className="comparisons">
+        {comparisons.map((other) => (
+          <li key={`${other.kind}-${other.shopName}`}>
+            <div>
+              <p className="comparison-name">
+                {other.kind === 'single_shop' ? `Everything at ${other.shopName}` : 'Cheapest shop for each item'}
+              </p>
+              <p className="comparison-text">{count(other.orderCount, 'order')}</p>
+            </div>
+            <div className="comparison-price">
+              <p>{formatDkk(other.totalDkk)}</p>
+              <p className="comparison-text">
+                {other.savingDkk > 0 ? `${formatDkkShort(other.savingDkk)} more` : 'the same'}
+              </p>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function Tips({ tips }: { tips: PlanTip[] }) {
+  if (tips.length === 0) return null
+  return (
+    <section className="side-block">
+      <h3>Worth adding now</h3>
+      <ul className="tips">
+        {tips.map((tip) => (
+          <TipRow key={`${tip.itemId}-${tip.shopId}`} tip={tip} />
+        ))}
+      </ul>
+    </section>
+  )
+}
+
+function TipRow({ tip }: { tip: PlanTip }) {
+  const [busy, setBusy] = useState(false)
+  const add = async () => {
+    setBusy(true)
+    try {
+      await changeItem(tip.itemId, { priority: 'now' })
+      toast(`Moved ${shorten(tip.name)} to Buy now.`, {
+        action: {
+          label: 'Undo',
+          run: () => void changeItem(tip.itemId, { priority: 'later' }).catch(toastError),
+        },
+      })
+    } catch (error) {
+      toastError(error)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <li className="tip">
+      <ProductImage src={tip.imageUrl} size="small" />
+      <div>
+        <Link to={`/items/${tip.itemId}`} className="item-name">
+          {keepUnits(tip.name)}
+        </Link>
+        <p>
+          Add it now, from {tip.shopName}, and <strong>save {formatDkkShort(tip.savingDkk)}</strong> in shipping. The
+          plan then costs{' '}
+          {tip.extraDkk === 0
+            ? 'the same'
+            : `${formatDkkShort(Math.abs(tip.extraDkk))} ${tip.extraDkk < 0 ? 'less' : 'more'}`}
+          .
+        </p>
+        <Button size="small" icon="plus" busy={busy} writes onClick={() => void add()}>
+          Add to Buy now
+        </Button>
+      </div>
+    </li>
+  )
+}
+
+const reasons: Record<PlanUnavailable['reason'], { text: string; todo: string; hash: string }> = {
+  out_of_stock: { text: 'Out of stock everywhere', todo: 'See shops', hash: '#prices' },
+  no_price: { text: 'No price yet', todo: 'Enter a price', hash: '#prices' },
+  needs_variant: { text: 'No variant chosen', todo: 'Choose a variant', hash: '#variant' },
+}
+
+function Unavailable({ items }: { items: PlanUnavailable[] }) {
+  if (items.length === 0) return null
+  return (
+    <section className="left-out">
+      <h2>Not in the plan</h2>
+      <ul className="sheet">
+        {items.map((item) => {
+          const reason = reasons[item.reason]
+          return (
+            <li key={item.itemId}>
+              <ProductImage src={item.imageUrl} size="small" />
+              <div>
+                <p className="left-out-name">{item.name}</p>
+                <p className="left-out-reason">{reason.text}</p>
+              </div>
+              <Link className="item-todo" to={`/items/${item.itemId}${reason.hash}`}>
+                {reason.todo}
+                <span className="hidden"> for {item.name}</span>
+                <Icon name="next" size={14} />
+              </Link>
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+function PlanSkeleton() {
+  return (
+    <Loading label="the buying plan">
+      <div className="plan-group">
+        <div className="plan-orders">
+          {[2, 1].map((lines) => (
+            <div className="sheet order" key={lines}>
+              <div className="order-head">
+                <Skeleton width={120} height={20} />
+                <Skeleton width={100} height={20} />
+              </div>
+              {Array.from({ length: lines }, (_, line) => (
+                <div className="order-line" key={line}>
+                  <Skeleton width={72} height={72} />
+                  <div className="order-line-text">
+                    <Skeleton width="80%" height={16} />
+                    <Skeleton width="40%" />
+                  </div>
+                  <Skeleton width={70} height={16} />
+                </div>
+              ))}
+            </div>
+          ))}
+        </div>
+        <div className="plan-side">
+          <div className="tag total" data-loading>
+            <Skeleton width="50%" />
+            <Skeleton width="80%" height={44} />
+          </div>
+        </div>
+      </div>
+    </Loading>
+  )
+}

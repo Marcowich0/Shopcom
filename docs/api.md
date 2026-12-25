@@ -10,8 +10,18 @@ except `GET /api/health`, `GET /api/session` and `POST /api/session` needs a log
   The message is plain English that can be shown as it is.
   Codes: `invalid`, `unauthorized`, `rate_limited`, `not_found`, `conflict`,
   `blocked`, `not_product`, `needs_key`, `unreachable`, `internal`.
+  Trouble at a shop (`blocked`, `not_product`, `needs_key`, `unreachable`) has status
+  422, because Cloudflare replaces a 502 with its own page.
 - Requests that change something need the header `X-Shopcom: 1` and a same-origin
-  `Origin` or `Sec-Fetch-Site`.
+  `Origin` or `Sec-Fetch-Site`, and get 403 without them. Bodies are JSON of at most
+  64 KB with only the fields listed here; an unknown field is an error.
+- Every request except `GET /health` must also carry a valid proof from Cloudflare
+  Access, unless that is switched off. Without one, the server answers 403 itself. When
+  the sign-in at Cloudflare has expired, Cloudflare answers instead, with a redirect to
+  its own domain, and the page must be loaded again. The manifest is only fetched
+  with cookies if its link has `crossorigin="use-credentials"`.
+- The Content-Security-Policy allows only files from Shopcom itself: no inline scripts,
+  no `<style>` tags, and no pictures from other addresses.
 
 ## Types
 
@@ -29,15 +39,18 @@ type Shop = {
   lastError: string | null; retryAt: string | null
 }
 type Offer = {
-  id: number; shopId: string; shopName: string; url: string; name: string
+  id: number; shopId: string; shopName: string
+  url: string                                        // "" if Marc gave none
+  name: string
   imageUrl: string | null; variant: string | null
   priceDkk: number | null; original: Money | null   // for one unit, with VAT
+                                                    // original is null for a price in DKK
   vatAdded: boolean                                  // 25% was added by Shopcom
   manual: boolean; priceAt: string | null
-  estimate: boolean                                  // old price
+  estimate: boolean                                  // price older than 48 hours
   foundPriceDkk: number | null                       // differs from a manual price; ask Marc
   stock: Stock; delivery: string | null
-  shippingDkk: number | null                         // stated on the page
+  shippingDkk: number | null                         // stated on the page or typed by Marc
   state: 'accepted' | 'suggested' | 'rejected'
   matchReason: string | null; ean: string | null; mpn: string | null
   checkedAt: string | null; error: string | null
@@ -79,11 +92,11 @@ type Item = ItemSummary & {
 | `POST /items/{id}/search` | | 202 `Item`. Searches the other shops again |
 | `POST /items/{id}/refresh` | | 202 `Item` |
 | `POST /items/{id}/offers` | `{ url }` or `{ shopId or shopName, url?, priceDkk, shippingDkk?, stock? }` | 201 `Item` |
-| `PATCH /offers/{id}` | any of `state, priceDkk, shippingDkk, stock, useFoundPrice, automatic` | `Item`. `automatic: true` drops a manual price |
-| `DELETE /offers/{id}` | | `Item` |
+| `PATCH /offers/{id}` | any of `state, priceDkk, shippingDkk, stock, useFoundPrice, automatic` | `Item`. See below |
+| `DELETE /offers/{id}` | | `Item`. It is not suggested again |
 | `POST /refresh` | | 202 `{ refresh: Refresh }`. Refreshes every item |
 | `GET /plan` | | `Plan` |
-| `POST /purchases` | `{ shopId, group, lines: [{ itemId, offerId }] }` | 201 `{ purchase: Purchase }` |
+| `POST /purchases` | `{ shopId, group, lines: [{ itemId, offerId }] }` | 201 `{ purchase: Purchase }`. The same order again, as from a double click, returns the same purchase. 409 if the list has changed |
 | `GET /purchases` | | `{ purchases: Purchase[] }`, newest first |
 | `DELETE /purchases/{id}` | | 204. Undo: the items go back on the list |
 | `GET /settings` | | `{ shops: Shop[], keys: { farnell: { set: boolean, hint: string \| null } }, rates: { date: string \| null }, version: string }` |
@@ -97,8 +110,31 @@ priceDkk?, shippingDkk?, quantity?, priority?, notes? }`. When a link gives only
 fields, or the shop blocks it, the item is still made with what was found (at least the
 brand and MPN from a Farnell link) and has status `needs_price`. When nothing at all
 was found, the error is returned and the web app offers the form for typing it in.
+With a link, `quantity` and `priority` may be sent too. A link to a product that is on
+the list through another shop adds that shop to the item, and returns 200.
+
+`PATCH /items/{id}`: `null` clears `brand`, `ean`, `mpn` and `imageUrl`. A new `brand`,
+`ean` or `mpn` starts a new search and judges the suggestions again, but never changes
+what Marc has answered.
+
+`PATCH /offers/{id}`:
+
+- `state`: `accepted` or `rejected` is Marc's answer, which is remembered for that shop
+  and link. `suggested` takes the answer back.
+- `priceDkk` sets a manual price. `null` or `automatic: true` drops it.
+- `useFoundPrice: true` replaces the manual price with `foundPriceDkk`. `false` keeps the
+  manual price, and `foundPriceDkk` stays `null` until the shop's price changes again.
+- `shippingDkk: null` drops the amount Marc typed.
+- `stock` counts until the shop's page says something else.
+
+`imageUrl` in answers is always `/api/images/{id}` or `null`. The picture is downloaded
+the first time it is asked for, which can take some seconds. One that cannot be
+downloaded gives 404, and `imageUrl` is `null` from then on. A picture never changes, so
+it can be kept forever.
 
 ```ts
+// Counts offers, for POST /refresh, POST /items/{id}/refresh and the daily refresh.
+// lastAt is when everything was last checked.
 type Refresh = { running: boolean; done: number; total: number; lastAt: string | null }
 
 type PlanLine = {

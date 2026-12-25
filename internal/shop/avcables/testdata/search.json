@@ -1,0 +1,13 @@
+{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"{}"}],"isError":false,"structuredContent":{
+ "ucp":{"version":"2026-08-25","status":"success"},
+ "products":[
+  {"id":"gid://shopify/Product/1","title":"Mini-HDMI-kabel High Speed - 1 m","handle":"mini-hdmi-kabel-high-speed-1-m","url":"https://av-cables.dk/products/mini-hdmi-kabel-high-speed-1-m",
+   "price_range":{"min":{"amount":1900,"currency":"DKK"},"max":{"amount":1900,"currency":"DKK"}},
+   "variants":[{"id":"gid://shopify/ProductVariant/11","sku":"57810","title":"Default Title","price":{"amount":1900,"currency":"DKK"},"availability":{"available":true}}],
+   "collections":[{"id":"gid://shopify/Collection/1","handle":"goobay","title":"Goobay"}]},
+  {"id":"gid://shopify/Product/15507478118777","title":"Mini HDMI til HDMI kabel - 2 m","handle":"mini-hdmi-til-hdmi-kabel-2-m","url":"https://av-cables.dk/products/mini-hdmi-til-hdmi-kabel-2-m",
+   "price_range":{"min":{"amount":3900,"currency":"DKK"},"max":{"amount":3900,"currency":"DKK"}},
+   "media":[{"type":"image","url":"https://cdn.shopify.com/s/files/1/0949/909048_57811.jpg?v=1779112231"}],
+   "variants":[{"id":"gid://shopify/ProductVariant/57293611172217","sku":"57811","title":"Default Title","price":{"amount":3900,"currency":"DKK"},"availability":{"available":true},"options":[{"name":"Title","label":"Default Title"}]}],
+   "collections":[{"id":"gid://shopify/Collection/692018741625","handle":"video-og-tv","title":"Video & TV"},{"id":"gid://shopify/Collection/695721722233","handle":"goobay","title":"Goobay"}]}
+ ],"pagination":{"has_next_page":false},"messages":[]}}}

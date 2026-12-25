@@ -1,0 +1,177 @@
+import { useEffect, useSyncExternalStore } from 'react'
+import { connection, useConnection, watchConnection } from '../lib/connection.ts'
+import { type Persisted, type Snapshot, Store } from '../lib/store.ts'
+import { get, request, whenSignedOut } from './client.ts'
+
+// The cache keys are the paths of the API: `/items`, `/items/12`, `/plan` …
+
+export const store = new Store((key) => get(key))
+
+// --- Kept on the device, so the last-seen data can be read offline ---
+
+const savedKey = 'shopcom.data.v1'
+const imagesCache = 'shopcom-images'
+let saving: ReturnType<typeof setTimeout> | undefined
+
+function save() {
+  clearTimeout(saving)
+  if (session !== 'in') return
+  const data = store.dump()
+  try {
+    localStorage.setItem(savedKey, JSON.stringify(data))
+  } catch {
+    // Full. The list and the plan matter more than single items.
+    for (const key of Object.keys(data)) if (key.startsWith('/items/')) delete data[key]
+    try {
+      localStorage.setItem(savedKey, JSON.stringify(data))
+    } catch {
+      localStorage.removeItem(savedKey)
+    }
+  }
+}
+
+store.onChange = () => {
+  clearTimeout(saving)
+  saving = setTimeout(save, 400)
+}
+addEventListener('pagehide', save)
+
+function forget() {
+  clearTimeout(saving)
+  store.clear()
+  localStorage.removeItem(savedKey)
+  void globalThis.caches?.delete(imagesCache)
+}
+
+// --- Session ---
+
+/** `unknown` is only seen before the first answer, on a device with nothing saved. */
+export type SessionState = 'unknown' | 'in' | 'out' | 'expired'
+
+let session: SessionState = 'unknown'
+const sessionListeners = new Set<() => void>()
+const otherTabs = new BroadcastChannel('shopcom')
+
+function setSession(next: SessionState) {
+  if (session === next) return
+  session = next
+  for (const listener of sessionListeners) listener()
+}
+
+export function signedIn() {
+  setSession('in')
+  otherTabs.postMessage('in')
+}
+
+/** Drops everything this device remembers about the session. */
+export function signedOut(reason: 'out' | 'expired') {
+  if (session === 'out' || session === 'expired') return
+  setSession(reason)
+  forget()
+  otherTabs.postMessage('out')
+}
+
+async function checkSession() {
+  try {
+    const { data } = await request<{ authenticated: boolean }>('GET', '/session')
+    if (data.authenticated) setSession('in')
+    else if (session === 'in') signedOut('expired')
+    else setSession('out')
+  } catch {
+    // The connection banner says what is wrong. What was saved stays readable.
+  }
+}
+
+export function useSession(): SessionState {
+  return useSyncExternalStore(
+    (listener) => {
+      sessionListeners.add(listener)
+      return () => sessionListeners.delete(listener)
+    },
+    () => session,
+  )
+}
+
+export function startCache() {
+  try {
+    const saved = localStorage.getItem(savedKey)
+    if (saved) {
+      store.restore(JSON.parse(saved) as Persisted)
+      session = 'in'
+    }
+  } catch {
+    localStorage.removeItem(savedKey)
+  }
+  whenSignedOut(() => signedOut('expired'))
+  otherTabs.addEventListener('message', (event) => {
+    if (event.data === 'out' && session === 'in') {
+      setSession('out')
+      forget()
+    }
+    if (event.data === 'in' && session !== 'in') setSession('in')
+  })
+  watchConnection(
+    () => request('GET', '/health'),
+    () => {
+      void checkSession()
+      refetchShown()
+    },
+  )
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') refetchShown()
+  })
+  void checkSession()
+}
+
+// --- Reading ---
+
+const shown = new Map<string, number>()
+
+function refetchShown() {
+  if (session !== 'in' || connection() === 'offline') return
+  for (const key of shown.keys()) void store.fetch(key)
+}
+
+/**
+ * Data for one API path. Asks again when shown, unless it was asked for a moment ago.
+ * `every` decides from the data whether to keep asking, and how many milliseconds apart.
+ */
+export function useData<T>(key: string, options: { every?: (data: T) => number | false } = {}): Snapshot<T> {
+  const snapshot = useSyncExternalStore(
+    (listener) => store.subscribe(key, listener),
+    () => store.get<T>(key),
+  )
+  useEffect(() => {
+    shown.set(key, (shown.get(key) ?? 0) + 1)
+    const { at } = store.get(key)
+    if (store.isStale(key) || at === null || Date.now() - at > 5000) void store.fetch(key)
+    return () => {
+      const left = (shown.get(key) ?? 1) - 1
+      if (left > 0) shown.set(key, left)
+      else shown.delete(key)
+    }
+  }, [key])
+
+  const { data } = snapshot
+  const every = data !== undefined && (options.every?.(data) ?? false)
+  const online = useConnection() === 'ok'
+  useEffect(() => {
+    if (!every || !online) return
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+    // Waits for each answer, so a slow server is never asked twice at once.
+    const next = () => {
+      timer = setTimeout(async () => {
+        if (document.visibilityState === 'visible') await store.fetch(key)
+        if (!stopped) next()
+      }, every)
+    }
+    next()
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [key, every, online])
+
+  return snapshot
+}

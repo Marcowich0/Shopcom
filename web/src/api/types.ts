@@ -1,0 +1,256 @@
+// The types in docs/api.md. Amounts ending in `Dkk` are integers in øre.
+
+export type Priority = 'now' | 'later'
+export type Group = 'compare' | 'bambulab' | 'aliexpress'
+export type Stock = 'in_stock' | 'out_of_stock' | 'unknown'
+type Money = { minor: number; currency: string }
+
+export type Shop = {
+  id: string
+  name: string
+  group: Group
+  readsLinks: boolean
+  searches: boolean
+  needsKey: boolean
+  hasKey: boolean
+  shippingFeeDkk: number | null
+  freeShippingFromDkk: number | null
+  shippingRuleSource: 'user' | 'shop' | null
+  lastError: string | null
+  retryAt: string | null
+}
+
+export type Offer = {
+  id: number
+  shopId: string
+  shopName: string
+  url: string
+  name: string
+  imageUrl: string | null
+  variant: string | null
+  priceDkk: number | null
+  original: Money | null
+  vatAdded: boolean
+  manual: boolean
+  priceAt: string | null
+  estimate: boolean
+  foundPriceDkk: number | null
+  stock: Stock
+  delivery: string | null
+  shippingDkk: number | null
+  state: 'accepted' | 'suggested' | 'rejected'
+  matchReason: string | null
+  ean: string | null
+  mpn: string | null
+  checkedAt: string | null
+  error: string | null
+}
+
+type ItemStatus = 'ready' | 'searching' | 'needs_variant' | 'needs_price'
+
+export type ItemSummary = {
+  id: number
+  name: string
+  imageUrl: string | null
+  brand: string | null
+  priority: Priority
+  quantity: number
+  group: Group
+  best: {
+    offerId: number
+    shopId: string
+    shopName: string
+    priceDkk: number
+    stock: Stock
+    estimate: boolean
+    manual: boolean
+  } | null
+  offerCount: number
+  suggestionCount: number
+  status: ItemStatus
+  outOfStock: boolean
+  createdAt: string
+}
+
+export type Variant = {
+  id: string
+  name: string
+  imageUrl: string | null
+  priceDkk: number | null
+  stock: Stock
+}
+
+export type PriceSeries = {
+  shopId: string
+  shopName: string
+  points: { at: string; priceDkk: number }[]
+}
+
+export type SearchedShop = {
+  shopId: string
+  shopName: string
+  result: 'found' | 'none' | 'error' | 'searching'
+  message: string | null
+}
+
+export type Item = ItemSummary & {
+  ean: string | null
+  mpn: string | null
+  notes: string
+  offers: Offer[]
+  variants: Variant[]
+  history: PriceSeries[]
+  searchedShops: SearchedShop[]
+}
+
+export type Refresh = { running: boolean; done: number; total: number; lastAt: string | null }
+
+export type PlanLine = {
+  itemId: number
+  offerId: number
+  name: string
+  imageUrl: string | null
+  url: string
+  quantity: number
+  unitDkk: number
+  totalDkk: number
+  stock: Stock
+  delivery: string | null
+  estimate: boolean
+  manual: boolean
+  priceAt: string | null
+}
+
+export type PlanOrder = {
+  shopId: string
+  shopName: string
+  lines: PlanLine[]
+  itemsDkk: number
+  shippingDkk: number
+  totalDkk: number
+  shippingSource: 'rule' | 'page' | 'default'
+  shippingEstimate: boolean
+  estimate: boolean
+  freeShippingRemainingDkk: number | null
+}
+
+export type PlanComparison = {
+  kind: 'cheapest_per_item' | 'single_shop'
+  shopName: string | null
+  totalDkk: number
+  orderCount: number
+  savingDkk: number
+}
+
+export type PlanTip = {
+  itemId: number
+  name: string
+  imageUrl: string | null
+  shopId: string
+  shopName: string
+  savingDkk: number
+  extraDkk: number
+}
+
+export type PlanUnavailable = {
+  itemId: number
+  name: string
+  imageUrl: string | null
+  reason: 'out_of_stock' | 'no_price' | 'needs_variant'
+}
+
+export type PlanGroup = {
+  group: Group
+  orders: PlanOrder[]
+  itemsDkk: number
+  shippingDkk: number
+  totalDkk: number
+  estimate: boolean
+  proven: boolean
+  comparisons: PlanComparison[]
+  tips: PlanTip[]
+  unavailable: PlanUnavailable[]
+}
+
+export type Plan = { groups: PlanGroup[]; computedAt: string }
+
+export type Purchase = {
+  id: number
+  shopId: string
+  shopName: string
+  at: string
+  lines: {
+    name: string
+    imageUrl: string | null
+    url: string | null
+    quantity: number
+    unitDkk: number
+    totalDkk: number
+  }[]
+  itemsDkk: number
+  shippingDkk: number
+  totalDkk: number
+  canUndo: boolean
+}
+
+export type Settings = {
+  shops: Shop[]
+  keys: { farnell: { set: boolean; hint: string | null } }
+  rates: { date: string | null }
+  version: string
+}
+
+export type ItemsResponse = { items: ItemSummary[]; refresh: Refresh }
+export type PurchasesResponse = { purchases: Purchase[] }
+
+export type ErrorCode =
+  | 'invalid'
+  | 'unauthorized'
+  | 'rate_limited'
+  | 'not_found'
+  | 'conflict'
+  | 'blocked'
+  | 'not_product'
+  | 'needs_key'
+  | 'unreachable'
+  | 'internal'
+
+export type NewItem = {
+  name: string
+  brand?: string
+  ean?: string
+  mpn?: string
+  url?: string
+  imageUrl?: string
+  shopId?: string
+  shopName?: string
+  priceDkk?: number
+  shippingDkk?: number
+  quantity?: number
+  priority?: Priority
+  notes?: string
+}
+
+export type ItemPatch = Partial<
+  Pick<ItemSummary, 'name' | 'brand' | 'imageUrl' | 'quantity' | 'priority'> & Pick<Item, 'ean' | 'mpn' | 'notes'>
+>
+
+export type NewOffer =
+  | { url: string }
+  | {
+      shopId?: string
+      shopName?: string
+      url?: string
+      priceDkk: number
+      shippingDkk?: number
+      stock?: Stock
+    }
+
+export type OfferPatch = Partial<{
+  state: Offer['state']
+  priceDkk: number
+  shippingDkk: number | null
+  stock: Stock
+  useFoundPrice: boolean
+  automatic: boolean
+}>

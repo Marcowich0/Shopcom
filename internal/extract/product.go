@@ -29,6 +29,7 @@ type Product struct {
 	// Variants are the members of a ProductGroup.
 	Variants []Product
 
+	// id is the "@id", and for a variant after identify what tells it apart.
 	id       string
 	shipping *shop.Money
 }
@@ -538,6 +539,7 @@ func (p *Page) OpenGraph() Product {
 	out.EAN = ean(Object{"gtin": p.Meta("product:ean", "product:gtin", "product:upc")})
 	cur := p.currency(Object{"priceCurrency": p.Meta("product:sale_price:currency", "product:price:currency", "og:price:currency")})
 	price := positive(p.money(p.Meta("product:sale_price:amount", "product:price:amount", "og:price:amount"), cur))
+	out.shipping = positive(p.money(p.Meta("product:shipping_cost:amount"), p.currency(Object{"priceCurrency": p.Meta("product:shipping_cost:currency")})))
 	if price != nil {
 		out.Offers = []Offer{{Price: price, Stock: ParseStock(p.Meta("product:availability", "og:availability")), Condition: p.Meta("product:condition")}}
 	}
@@ -550,7 +552,8 @@ func (p *Page) OpenGraph() Product {
 //
 // If the product has variants, the one the page's own address points at is chosen.
 // If the address does not say, Variants is filled, Price is nil and there is no
-// error. If there is a product but no price, or only a name, the error is
+// error. Every variant then has a URL that chooses it when it is read again: the
+// shop's own link, or if there is none, the page's with "#variant=<ID>" added. If there is a product but no price, or only a name, the error is
 // shop.ErrPartial; if there is not even a name, it is shop.ErrNotProduct.
 func (p *Page) ShopProduct() (shop.Product, error) {
 	src, found := p.Product()
@@ -575,15 +578,22 @@ func (p *Page) ShopProduct() (shop.Product, error) {
 	if len(offers) == 0 {
 		offers = og.Offers
 	}
-	if variants := variantsOf(src); len(variants) > 0 {
+	if variants := p.identify(variantsOf(src)); len(variants) > 0 {
 		v, ok := p.chosen(variants)
 		if !ok {
+			// The address can name a variant that is gone.
+			out.URL = withoutFragment(out.URL)
+			named := distinct(variants, func(v Product) string { return variantName(src.Name, v.Name) })
 			for _, v := range variants {
+				name := variantName(src.Name, v.Name)
+				if !named {
+					name = strings.TrimSpace(name + " (" + v.id + ")")
+				}
 				o, _ := mainOffer(v.Offers)
 				if o.From {
 					o.Price = nil
 				}
-				sv := shop.Variant{ID: v.SKU, Name: v.Name, URL: v.URL, Image: v.Image, Price: o.Price, Stock: o.Stock, EAN: v.EAN, MPN: v.MPN}
+				sv := shop.Variant{ID: v.id, Name: name, URL: v.URL, Image: v.Image, Price: o.Price, Stock: o.Stock, EAN: v.EAN, MPN: v.MPN}
 				if o.VATIncluded != nil {
 					out.VATIncluded = *o.VATIncluded
 				}
@@ -598,7 +608,7 @@ func (p *Page) ShopProduct() (shop.Product, error) {
 			return out, nil
 		}
 		offers = v.Offers
-		out.Variant = v.Name
+		out.Variant = variantName(src.Name, v.Name)
 		out.URL = firstNonEmpty(v.URL, out.URL)
 		out.Image = firstNonEmpty(v.Image, out.Image)
 		out.EAN = firstNonEmpty(v.EAN, out.EAN)
@@ -623,6 +633,9 @@ func (p *Page) ShopProduct() (shop.Product, error) {
 	}
 	if out.Shipping == nil {
 		out.Shipping = src.shipping
+	}
+	if out.Shipping == nil {
+		out.Shipping = og.shipping
 	}
 	if out.Price == nil {
 		return out, shop.ErrPartial
@@ -661,35 +674,129 @@ func variantsOf(src Product) []Product {
 	return out
 }
 
-// chosen returns the variant the page's address points at: the only one, or the one
-// whose link has the same path and whose parameters are all in the address.
+// variantKey starts the fragment that chooses a variant without a link of its own.
+const variantKey = "variant="
+
+// identify gives each variant an id that is its own, and a link if it has none or
+// shares it with the others. The id is the SKU, or if that is missing or the same for
+// several, the first other detail that tells them apart.
+func (p *Page) identify(variants []Product) []Product {
+	if len(variants) < 2 {
+		return variants
+	}
+	id := func(v Product) string { return v.Name }
+	for _, f := range []func(Product) string{
+		func(v Product) string { return v.SKU },
+		func(v Product) string { return v.EAN },
+		func(v Product) string { return v.MPN },
+		func(v Product) string { return v.URL },
+	} {
+		if distinct(variants, f) {
+			id = f
+			break
+		}
+	}
+	ids := map[string]bool{}
+	for i := range variants {
+		variants[i].id = id(variants[i])
+		ids[variants[i].id] = true
+	}
+	if distinct(variants, func(v Product) string { return v.URL }) {
+		return variants
+	}
+	page := p.Canonical()
+	// The address may already choose a variant, in the shop's own way.
+	page.RawQuery = keepParams(page.RawQuery, func(_, value string) bool { return !ids[value] })
+	for i := range variants {
+		page.Fragment, page.RawFragment = variantKey+variants[i].id, ""
+		variants[i].URL = page.String()
+	}
+	return variants
+}
+
+// distinct reports whether every variant has a value of its own.
+func distinct(variants []Product, value func(Product) string) bool {
+	seen := map[string]bool{"": true}
+	for _, v := range variants {
+		s := value(v)
+		if seen[s] {
+			return false
+		}
+		seen[s] = true
+	}
+	return true
+}
+
+// chosen returns the variant the page's address points at: the only one, the one
+// whose link has the same path and whose parameters are all in the address, or the
+// one whose id is in the fragment or a parameter, as in "?variant=SEVEN-9077".
 func (p *Page) chosen(variants []Product) (Product, bool) {
 	if len(variants) == 1 {
 		return variants[0], true
 	}
 	have := p.URL.Query()
-	match := -1
-	for i, v := range variants {
+	return only(variants, func(v Product) bool {
+		id, ok := strings.CutPrefix(p.URL.Fragment, variantKey)
+		return ok && id == v.id
+	}, func(v Product) bool {
 		u, err := url.Parse(v.URL)
-		if err != nil || v.URL == "" || pageKey(u) != pageKey(p.URL) {
-			continue
+		if err != nil || v.URL == "" || strings.HasPrefix(u.Fragment, variantKey) || pageKey(u) != pageKey(p.URL) {
+			return false
 		}
-		same := true
 		for key, want := range u.Query() {
-			same = same && have.Get(key) == want[0]
+			if have.Get(key) != want[0] {
+				return false
+			}
 		}
-		if !same {
-			continue
+		return true
+	}, func(v Product) bool {
+		for _, values := range have {
+			for _, s := range values {
+				if s == v.id && s != "" {
+					return true
+				}
+			}
 		}
-		if match >= 0 {
-			return Product{}, false
+		return false
+	})
+}
+
+// only returns the variant that is alone in passing a test. The first test that one
+// passes decides.
+func only(variants []Product, tests ...func(Product) bool) (Product, bool) {
+	for _, test := range tests {
+		match, n := Product{}, 0
+		for _, v := range variants {
+			if test(v) {
+				match = v
+				n++
+			}
 		}
-		match = i
+		if n == 1 {
+			return match, true
+		}
 	}
-	if match < 0 {
-		return Product{}, false
+	return Product{}, false
+}
+
+// variantName leaves out the product's name in front of what sets the variant apart,
+// and Shopify's name for a product without choices.
+func variantName(product, variant string) string {
+	if variant == "Default Title" {
+		return ""
 	}
-	return variants[match], true
+	if len(variant) >= len(product) && strings.EqualFold(variant[:len(product)], product) {
+		rest := variant[len(product):]
+		if short := strings.TrimLeft(rest, " -–,:/|"); short != rest || rest == "" {
+			return short
+		}
+	}
+	return variant
+}
+
+func withoutFragment(s string) string {
+	s, _, _ = strings.Cut(s, "#")
+	return s
 }
 
 // mainOffer picks the offer to buy: new before used, in stock before not, and then

@@ -236,19 +236,32 @@ var trackingParams = map[string]bool{
 }
 
 // CleanURL returns a copy of u without its fragment and known tracking parameters.
-// Other parameters stay, in order, since they can select a variant.
+// Other parameters stay, in order, since they can select a variant. So does the
+// fragment that ShopProduct adds for the same purpose.
 func CleanURL(u *url.URL) *url.URL {
 	c := *u
-	c.Fragment, c.RawFragment = "", ""
-	var keep []string
-	for _, pair := range strings.Split(c.RawQuery, "&") {
-		key, _, _ := strings.Cut(strings.ToLower(pair), "=")
-		if pair == "" || trackingParams[key] || strings.HasPrefix(key, "utm_") || strings.HasPrefix(key, "aff_") {
-			continue
-		}
-		keep = append(keep, pair)
+	if !strings.HasPrefix(c.Fragment, variantKey) {
+		c.Fragment, c.RawFragment = "", ""
 	}
-	c.RawQuery = strings.Join(keep, "&")
+	c.RawQuery = keepParams(c.RawQuery, func(key, _ string) bool {
+		key = strings.ToLower(key)
+		return !trackingParams[key] && !strings.HasPrefix(key, "utm_") && !strings.HasPrefix(key, "aff_")
+	})
 	c.ForceQuery = false
 	return &c
+}
+
+// keepParams returns the parameters of a query for which keep is true, in order.
+func keepParams(query string, keep func(key, value string) bool) string {
+	var out []string
+	for _, pair := range strings.Split(query, "&") {
+		key, value, _ := strings.Cut(pair, "=")
+		if v, err := url.QueryUnescape(value); err == nil {
+			value = v
+		}
+		if pair != "" && keep(key, value) {
+			out = append(out, pair)
+		}
+	}
+	return strings.Join(out, "&")
 }

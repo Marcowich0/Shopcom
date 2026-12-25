@@ -1,0 +1,351 @@
+/* History */
+
+.reading {
+  max-width: 48rem;
+}
+
+.month {
+  display: grid;
+  gap: var(--s4);
+  margin-bottom: var(--s8);
+}
+
+.month > header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+
+.month > header p {
+  color: var(--ink-2);
+}
+
+.purchase-date {
+  margin-top: 2px;
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.purchase-line {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto;
+  gap: var(--s3);
+  align-items: center;
+  padding: var(--s3) var(--s4);
+}
+
+.purchase-line + .purchase-line {
+  border-top: 1px solid var(--line);
+}
+
+.purchase-name {
+  font-weight: var(--medium);
+  line-height: 1.3;
+}
+
+.purchase-line .link {
+  min-height: 28px;
+  font-size: var(--text-s);
+}
+
+@media (hover: none) {
+  .purchase-line .link {
+    min-height: 44px;
+  }
+}
+
+.purchase-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+  min-height: 52px;
+  padding: var(--s2) var(--s4);
+  border-top: 1px solid var(--line);
+  color: var(--ink-2);
+}
+
+/* Settings */
+
+.settings-block {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s4);
+  padding: var(--s6) 0;
+  border-top: 1px solid var(--line);
+}
+
+.page-head + .settings-block {
+  padding-top: 0;
+  border: 0;
+}
+
+.settings-label p {
+  margin-top: var(--s1);
+  max-width: 34rem;
+  color: var(--ink-2);
+}
+
+.settings-content {
+  display: grid;
+  place-items: start;
+  align-content: start;
+  gap: var(--s4);
+  min-width: 0;
+}
+
+.settings-content > .sheet,
+.settings-content > .key-set,
+.settings-content > form,
+.settings-content > dl,
+.settings-content > .steps {
+  width: 100%;
+}
+
+.shop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s1) var(--s4);
+  align-items: center;
+  padding: var(--s3) var(--s4);
+}
+
+.shop + .shop {
+  border-top: 1px solid var(--line);
+}
+
+.shop-can {
+  display: block;
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.shop-rule {
+  grid-row: 2;
+  font-size: var(--text-s);
+}
+
+.shop .button {
+  grid-area: 1 / 2 / span 2;
+}
+
+.settings-facts {
+  display: grid;
+}
+
+.settings-facts > div {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s4);
+  padding: var(--s3) 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.settings-facts > div:first-child {
+  padding-top: 0;
+}
+
+.settings-facts dt {
+  color: var(--ink-2);
+}
+
+.settings-facts dd {
+  font-weight: var(--medium);
+}
+
+.key-set {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s4);
+}
+
+.key-hint {
+  color: var(--ink-2);
+}
+
+.inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: var(--s2);
+}
+
+/* The button lines up with the input, whatever is written below it. */
+.inline-form > .field {
+  display: contents;
+}
+
+.inline-form label,
+.inline-form .field-hint,
+.inline-form .field-error {
+  grid-column: 1 / -1;
+}
+
+.inline-form .input {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.inline-form > .button {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.password-form {
+  max-width: 24rem;
+}
+
+.version {
+  font-size: var(--text-s);
+  color: var(--ink-3);
+}
+
+.steps-title {
+  margin-top: var(--s2);
+}
+
+.steps-text {
+  max-width: 40rem;
+  color: var(--ink-2);
+}
+
+.steps {
+  display: grid;
+  gap: var(--s3);
+  max-width: 40rem;
+  counter-reset: step;
+}
+
+.steps li {
+  position: relative;
+  padding-left: 2.25rem;
+  counter-increment: step;
+}
+
+.steps li::before {
+  content: counter(step);
+  position: absolute;
+  left: 0;
+  top: 0;
+  width: 1.5rem;
+  font-weight: var(--bold);
+  color: var(--ink-3);
+  text-align: right;
+}
+
+.steps b {
+  font-weight: var(--bold);
+}
+
+.copy {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+.copy code {
+  flex: 1;
+  min-width: 0;
+  padding: 9px var(--s3);
+  border-radius: var(--radius-control);
+  background: var(--sunken);
+  font-family: ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  font-size: var(--text-s);
+  overflow-wrap: anywhere;
+}
+
+@media (min-width: 52rem) {
+  .shop {
+    grid-template-columns: minmax(0, 1fr) 9rem auto;
+  }
+
+  .shop-rule {
+    grid-area: 1 / 2;
+  }
+
+  .shop .button {
+    grid-area: 1 / 3;
+  }
+}
+
+@media (min-width: 64rem) {
+  .purchase-line,
+  .purchase-foot {
+    padding-inline: var(--s5);
+  }
+
+  .settings-block {
+    grid-template-columns: 19rem minmax(0, 42rem);
+    gap: var(--s14);
+    padding: var(--s8) 0;
+  }
+}
+
+/* Login */
+
+.login {
+  display: grid;
+  place-items: center;
+  min-height: 100dvh;
+  padding: calc(var(--s8) + env(safe-area-inset-top)) var(--gutter) calc(var(--s8) + env(safe-area-inset-bottom));
+}
+
+.login-box {
+  display: grid;
+  gap: var(--s2);
+  width: min(100%, 22rem);
+}
+
+.login-box h1 {
+  margin-top: var(--s3);
+  font-size: var(--text-3xl);
+  letter-spacing: -0.035em;
+}
+
+.login-text {
+  margin-bottom: var(--s4);
+  font-size: var(--text-l);
+  color: var(--ink-2);
+}
+
+.login-box .note {
+  margin-bottom: var(--s2);
+}
+
+/* Share */
+
+.share {
+  max-width: 34rem;
+}
+
+.share .form {
+  margin-top: var(--s5);
+}
+
+.share-link {
+  padding: var(--s5);
+}
+
+.share-host {
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.share-name {
+  margin: var(--s1) 0 var(--s3);
+  font-size: var(--text-xl);
+  font-weight: var(--bold);
+  line-height: 1.25;
+}
+
+.share-url {
+  font-size: var(--text-s);
+  color: var(--ink-3);
+  overflow-wrap: anywhere;
+}
+
+.share > .form-actions {
+  margin-top: var(--s4);
+}

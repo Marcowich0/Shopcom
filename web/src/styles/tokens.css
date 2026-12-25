@@ -1,0 +1,126 @@
+/*
+ * Shopcom's design, in tokens.
+ *
+ * Point of view: an order sheet and a price tag. The sheet is quiet: near-neutral greys,
+ * hairlines instead of shadows, one typeface with even-width figures, so prices line up
+ * and are the loudest thing on it. The tag is the only colour: the yellow of a Danish
+ * offer sign, used for what the plan costs and saves, the best price, and where you are.
+ * It is never a button, so it always means "money". The main button is plain ink.
+ *
+ * - Type: Hanken Grotesk. Seven sizes. Weight, not colour, makes the hierarchy.
+ * - Space: steps of 4 px.
+ * - Corners: 6 px on controls, 10 px on sheets. Nothing is a pill except counts.
+ * - Elevation: only things that float over the page (dialogs, messages) have a shadow.
+ * - Motion: 120 ms for feedback, 220 ms for things that arrive. None with reduced motion.
+ */
+
+:root {
+  --font: 'Hanken Grotesk Variable', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --text-xs: 0.8125rem;
+  --text-s: 0.875rem;
+  --text-m: 1rem;
+  --text-l: 1.125rem;
+  --text-xl: 1.375rem;
+  --text-2xl: 1.75rem;
+  --text-3xl: 2.5rem;
+  --regular: 420;
+  --medium: 560;
+  --bold: 680;
+
+  --s1: 0.25rem;
+  --s2: 0.5rem;
+  --s3: 0.75rem;
+  --s4: 1rem;
+  --s5: 1.25rem;
+  --s6: 1.5rem;
+  --s8: 2rem;
+  --s10: 2.5rem;
+  --s14: 3.5rem;
+
+  --radius-control: 6px;
+  --radius-sheet: 10px;
+  --target: 44px;
+  --gutter: var(--s4);
+  --page: 76rem;
+
+  --quick: 120ms ease-out;
+  --arrive: 220ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* The tag is the same in both themes, always with dark ink on it. */
+  --tag: #ffd60a;
+  --tag-ink: #16181b;
+  --tag-ink-2: #4a4210;
+  --tag-line: #d9b400;
+}
+
+:root,
+:root[data-theme='light'] {
+  color-scheme: light;
+  --bg: #f3f4f5;
+  --sheet: #ffffff;
+  --sunken: #eceef0;
+  --hover: #f1f2f4;
+  --ink: #16181b;
+  --ink-2: #51575e;
+  --ink-3: #656c74;
+  --line: #e0e3e6;
+  --line-strong: #858c94;
+  --action: #16181b;
+  --action-hover: #33383e;
+  --on-action: #ffffff;
+  --tile: #f3f4f5;
+  --tile-page: #ffffff;
+  --good: #15704a;
+  --bad: #b3261e;
+  --bad-bg: #fcefed;
+  --attention: #9a4500;
+  --attention-bg: #fdf1e5;
+  --veil: rgb(16 18 20 / 45%);
+  --float: 0 12px 40px rgb(16 18 20 / 18%), 0 2px 6px rgb(16 18 20 / 8%);
+  --series-1: #257de0;
+  --series-2: #f47230;
+  --series-3: #00b894;
+  --series-4: #f2a600;
+  --series-5: #ee7fac;
+  --series-6: #008a17;
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #101214;
+  --sheet: #191c1f;
+  --sunken: #23272b;
+  --hover: #202428;
+  --ink: #f0f2f4;
+  --ink-2: #adb4bb;
+  --ink-3: #939aa2;
+  --line: #2b3035;
+  --line-strong: #6f777f;
+  --action: #f0f2f4;
+  --action-hover: #cfd4d9;
+  --on-action: #101214;
+  --tile: #dfe1e3;
+  --tile-page: #dfe1e3;
+  --good: #6fcf9f;
+  --bad: #ff9187;
+  --bad-bg: #35201e;
+  --attention: #ffb273;
+  --attention-bg: #33261a;
+  --veil: rgb(0 0 0 / 60%);
+  --float: 0 12px 40px rgb(0 0 0 / 55%), 0 0 0 1px #30363b;
+  --series-1: #338ced;
+  --series-2: #e76624;
+  --series-3: #00a888;
+  --series-4: #d28e05;
+  --series-5: #e24d8b;
+  --series-6: #0aac23;
+}
+
+@media (min-width: 52rem) {
+  :root {
+    --gutter: var(--s8);
+    --text-m: 0.9375rem;
+    --target: 40px;
+    --text-3xl: 2.75rem;
+  }
+}

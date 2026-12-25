@@ -1,0 +1,6 @@
+{"jsonrpc":"2.0","id":1,"result":{"isError":false,"structuredContent":{"products":[
+ {"title":"Kabelstrips","handle":"kabelstrips","media":[{"type":"image","url":"https://cdn.shopify.com/strips.jpg"}],
+  "variants":[
+   {"id":"gid://shopify/ProductVariant/101","sku":"A-1","title":"Sort","price":{"amount":1500,"currency":"DKK"},"availability":{"available":true}},
+   {"id":"gid://shopify/ProductVariant/102","sku":"A-2","title":"Hvid","price":{"amount":1700,"currency":"DKK"},"availability":{"available":false}}]}
+]}}}
