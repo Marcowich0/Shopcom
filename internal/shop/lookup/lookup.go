@@ -65,7 +65,9 @@ type Shop struct {
 }
 
 // Find runs the queries in order and reads the pages of the most likely results. If
-// one is certain to be the product, it is returned alone and the search ends there.
+// one is certain to be the product, it is returned alone and the search ends there. If
+// that one is sold out and the shop lists the product more than once, it is the first in
+// stock.
 // Otherwise the ones that may be it are returned, and the name is only searched for if
 // there are none yet.
 //
@@ -84,11 +86,15 @@ func Find(ctx context.Context, q shop.Query, queries []Query, s Shop) ([]shop.Pr
 		if !s.Checked {
 			results = likely(q, query.Kind, results)
 		}
+		var soldOut *shop.Product // certain to be the product
 		for _, c := range results {
-			if seen[c.ID] {
+			if seen[c.ID] || soldOut != nil && !again(*soldOut, query.Kind, c) {
 				continue
 			}
 			if len(seen) == maxReads {
+				if soldOut != nil {
+					break
+				}
 				return found, nil
 			}
 			seen[c.ID] = true
@@ -97,17 +103,34 @@ func Find(ctx context.Context, q shop.Query, queries []Query, s Shop) ([]shop.Pr
 			case errors.Is(err, shop.ErrNotFound), errors.Is(err, shop.ErrNotProduct):
 				continue
 			case err != nil && !errors.Is(err, shop.ErrPartial):
+				if soldOut != nil {
+					return []shop.Product{*soldOut}, err
+				}
 				return found, err
 			}
 			switch match.Compare(q, p).Verdict {
 			case match.Same:
-				return []shop.Product{p}, nil
+				if p.Stock != shop.StockOut {
+					return []shop.Product{p}, nil
+				}
+				if soldOut == nil {
+					soldOut = &p
+				}
 			case match.Suggest:
 				found = append(found, p)
 			}
 		}
+		if soldOut != nil {
+			return []shop.Product{*soldOut}, nil
+		}
 	}
 	return found, nil
+}
+
+// again reports whether c may be the product p once more: it has the same part number, or
+// none to tell and was found by the barcode.
+func again(p shop.Product, kind Kind, c Candidate) bool {
+	return match.SameMPN(p.MPN, c.MPN) || kind == ByBarcode && c.MPN == ""
 }
 
 // likely returns the results worth reading, with those that have the right part number

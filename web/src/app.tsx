@@ -1,7 +1,10 @@
 import { useEffect, useRef } from 'react'
 import { Link, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router'
-import { store, useData, useSession } from './api/cache.ts'
+import { pricesChecked } from './api/actions.ts'
+import { checkSession, useData, useSession } from './api/cache.ts'
 import type { ItemsResponse } from './api/types.ts'
+import { clearAdding } from './lib/adding.ts'
+import { clearDrafts } from './lib/drafts.ts'
 import { updateNow, useUpdateReady } from './lib/updates.ts'
 import { HistoryScreen } from './screens/history.tsx'
 import { ItemScreen } from './screens/item.tsx'
@@ -13,6 +16,7 @@ import { ShareScreen } from './screens/share.tsx'
 import { ConnectionBanner, Empty } from './ui/bits.tsx'
 import { Button } from './ui/button.tsx'
 import { Icon, type IconName, Mark } from './ui/icons.tsx'
+import { clearToasts } from './ui/toast.ts'
 import { Toaster } from './ui/toaster.tsx'
 
 const screens: { to: string; label: string; icon: IconName }[] = [
@@ -24,13 +28,22 @@ const screens: { to: string; label: string; icon: IconName }[] = [
 
 export function App() {
   const session = useSession()
+  // What is outside the screens must not outlive the session either. When it only ran out,
+  // what was being added or typed is still there after signing in again.
+  useEffect(() => {
+    if (session === 'out' || session === 'expired') clearToasts()
+    if (session === 'out') {
+      clearAdding()
+      clearDrafts()
+    }
+  }, [session])
   return (
     <>
       {/* Signing in happens in place, so a shared link in the address survives it. */}
       {session === 'in' ? (
         <SignedIn />
-      ) : session === 'unknown' ? (
-        <Starting />
+      ) : session === 'unknown' || session === 'failed' ? (
+        <Starting failed={session === 'failed'} />
       ) : (
         <LoginScreen expired={session === 'expired'} />
       )}
@@ -40,13 +53,18 @@ export function App() {
 }
 
 /** Before the first answer, on a device that has nothing saved. */
-function Starting() {
+function Starting({ failed }: { failed: boolean }) {
   return (
     <main className="starting">
       <Mark size={48} />
-      <span className="hidden" role="status">
-        Opening Shopcom
-      </span>
+      <p className={failed ? undefined : 'hidden'} role="status">
+        {failed ? 'Shopcom has trouble starting. It tries again by itself.' : 'Opening Shopcom'}
+      </p>
+      {failed && (
+        <Button icon="refresh" onClick={() => void checkSession()}>
+          Try now
+        </Button>
+      )}
       <ConnectionBanner at={null} />
     </main>
   )
@@ -102,7 +120,7 @@ function useLiveItems(): number | null {
   const running = data !== undefined && isRunning(data)
   const wasRunning = useRef(false)
   useEffect(() => {
-    if (wasRunning.current && !running) store.invalidate('/plan')
+    if (wasRunning.current && !running) pricesChecked()
     wasRunning.current = running
   }, [running])
   return at

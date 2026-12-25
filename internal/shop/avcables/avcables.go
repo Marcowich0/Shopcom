@@ -6,7 +6,8 @@
 //
 // Every call must carry the public address of an agent profile, a small JSON document
 // that says what the caller can do; docs/agent-profile.json is one. The shop fetches
-// it. Without an address the interface answers 422 "Missing profile uri", and product
+// it, and gets to know its address with every call. So the address must not say who is
+// asking or name this project, as an address at GitHub would. Without an address the interface answers 422 "Missing profile uri", and product
 // pages answer 429 to this app's first request, so nothing can be read. Read then
 // returns the name in the link with ErrNoProfile and shop.ErrPartial, and Search
 // returns ErrNoProfile.
@@ -101,7 +102,8 @@ func handleOf(u *url.URL) string {
 func (*Connector) Handles(u *url.URL) bool { return handleOf(u) != "" }
 
 // Read returns the product at u. The interface has no way to ask for a link, so it
-// searches for the words in it and takes the product with exactly that link.
+// searches for the words in it and takes the product with exactly that link. If the shop
+// no longer lists it, the error is shop.ErrNotFound, with what the link itself says.
 func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) {
 	handle := handleOf(u)
 	if handle == "" {
@@ -130,7 +132,8 @@ func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) 
 			}
 		}
 	}
-	return known, fmt.Errorf("%w: AV-Cables does not list %s", shop.ErrPartial, handle)
+	known.Stock = shop.StockOut
+	return known, fmt.Errorf("%w: AV-Cables does not list %s", shop.ErrNotFound, handle)
 }
 
 // Search looks for q among the products in stock.

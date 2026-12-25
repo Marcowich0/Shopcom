@@ -47,13 +47,33 @@ How the code is put together, and the decisions made where the spec left room.
 - **Estimates.** A price not confirmed within 48 hours is marked as an estimate.
   Shipping is marked when it is:
   - the 50 kr. used when nothing is known
-  - from product pages, if a product in the order does not state it or has a price
-    that is itself an estimate
+  - from product pages, if a product in the order does not state it, has a price
+    that is itself an estimate, or states only the shop's cheapest delivery
   - from a shop's own rule that is `Unconfirmed`, meaning it was not read from the
     shop itself, as for Bambu Lab, until Marc edits the rule
 
   Shipping from any other rule, or stated by every product in the order and read
   within 48 hours, is not marked.
+- **Shops' own shipping rules** are left out for products they do not cover, such as
+  Bambu Lab's printers. Marc's own rule always counts.
+- **Used goods** are never accepted by themselves; their name starts with "Used:".
+- **Learned codes.** An item can learn a barcode, part number or brand from an accepted
+  offer. When Marc corrects a code or rejects that offer, everything learned is dropped
+  and the other offers are judged again.
+- **A page that changes product** never carries its offer along. An offer Shopcom found
+  is removed; one Marc added keeps its old price and counts as out of stock.
+- **Quantity discounts** count at the item's quantity. In the Bambu Lab group, all
+  variants of one product that are bought now count together.
+- **Bambu Lab lists German VAT.** Prices are converted to Danish VAT, as its FAQ says
+  the order will be, and the listed price is shown beside them. No Danish checkout has
+  been seen.
+- **AliExpress prices are typed by hand.** In the one browser test the price did appear,
+  but for a preselected 3-pack, and a browser would add several hundred MB of memory.
+- **AV-Cables needs an agent profile** at a neutral public address
+  (`SHOPCOM_UCP_PROFILE_URL`); `docs/agent-profile.json` can be hosted as it is. Without
+  it the shop is not searched. The address is sent to the shop, so GitHub is refused.
+- **What was bought is what was shown.** A purchase carries the prices, quantities and
+  shipping on the screen, and is refused if the plan has changed since.
 - **First password** comes from `SHOPCOM_INITIAL_PASSWORD`, used only while the
   database has none. After that it is changed in Settings.
 - **Cloudflare Access** is required by default: the server refuses to start without

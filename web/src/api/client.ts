@@ -32,15 +32,18 @@ export async function request<T>(method: Method, path: string, body?: unknown): 
   const headers: Record<string, string> = { Accept: 'application/json' }
   if (method !== 'GET') headers['X-Shopcom'] = '1'
   if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const text = body === undefined ? undefined : JSON.stringify(body)
 
   let response: Response
   try {
     response = await fetch(`/api${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      body: text,
       cache: 'no-store',
       credentials: 'same-origin',
+      // A small change is finished even when the page is closed right after it.
+      keepalive: method === 'PATCH' && text !== undefined && text.length < 30_000,
       // The API never redirects. A redirect is Cloudflare Access asking for a new sign-in.
       redirect: 'manual',
       // Adding a link waits for the shop, which is read slowly on purpose.

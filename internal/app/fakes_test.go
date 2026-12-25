@@ -29,6 +29,7 @@ type fakeShop struct {
 	pages    map[string]shop.Product
 	errs     map[string]error // by link, returned with the page if there is one
 	reads    map[string]int
+	reading  map[string]chan struct{} // reading a link here sends on it, and then waits for it
 	searches []shop.Query
 	results  func(shop.Query) ([]shop.Product, error)
 	gate     chan struct{} // if set, a search waits for it
@@ -46,16 +47,40 @@ func (f *fakeShop) Handles(u *url.URL) bool {
 	return len(f.hosts) == 0
 }
 
-func (f *fakeShop) Read(_ context.Context, u *url.URL) (shop.Product, error) {
+func (f *fakeShop) Read(ctx context.Context, u *url.URL) (shop.Product, error) {
 	f.mu.Lock()
-	defer f.mu.Unlock()
 	f.reads[u.String()]++
 	p, ok := f.pages[u.String()]
 	err := f.errs[u.String()]
+	hold := f.reading[u.String()]
+	f.mu.Unlock()
 	if !ok && err == nil {
 		err = shop.ErrNotFound
 	}
+	if hold != nil {
+		hold <- struct{}{}
+		select {
+		case <-hold:
+		case <-ctx.Done():
+			return shop.Product{}, ctx.Err()
+		}
+	}
 	return p, err
+}
+
+// hold makes reading a link take until something is received from the channel and sent
+// back. A nil channel ends that.
+func (f *fakeShop) hold(link string, c chan struct{}) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.reading = map[string]chan struct{}{link: c}
+}
+
+// finds sets what every search returns.
+func (f *fakeShop) finds(products ...shop.Product) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.results = func(shop.Query) ([]shop.Product, error) { return products, nil }
 }
 
 // put sets what a link shows.
@@ -277,6 +302,32 @@ func (w *world) plan() PlanGroup {
 	return p.Groups[0]
 }
 
+// asOrder is the order that the web app sends for one in the plan.
+func asOrder(g PlanGroup, o PlanOrder) Order {
+	out := Order{ShopID: o.ShopID, Group: g.Group, ShippingDKK: o.ShippingDKK}
+	for _, l := range o.Lines {
+		out.Lines = append(out.Lines, OrderLine{l.ItemID, l.OfferID, l.Quantity, l.UnitDKK})
+	}
+	return out
+}
+
+func (w *world) change(offerID int64, c OfferChange) Item {
+	w.t.Helper()
+	i, err := w.ChangeOffer(w.t.Context(), offerID, c)
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return i
+}
+
+func (w *world) choose(itemID int64, variantID string) Item {
+	w.t.Helper()
+	if _, err := w.ChooseVariant(w.t.Context(), itemID, variantID); err != nil {
+		w.t.Fatal(err)
+	}
+	return w.settled(itemID)
+}
+
 // at returns the offer of i at a shop.
 func at(t *testing.T, i Item, shopID string) Offer {
 	t.Helper()
@@ -313,6 +364,8 @@ func value[T any](p *T) any {
 }
 
 func dkk(minor int64) *shop.Money { return &shop.Money{Minor: minor, Currency: "DKK"} }
+
+func eur(minor int64) *shop.Money { return &shop.Money{Minor: minor, Currency: "EUR"} }
 
 func ptr[T any](v T) *T { return &v }
 

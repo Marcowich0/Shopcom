@@ -79,6 +79,33 @@ func TestFindStopsAtTheSameProduct(t *testing.T) {
 	}
 }
 
+// Some shops list a product twice. The one in stock is wanted, and unrelated results are
+// not read to look for it.
+func TestFindPrefersOneInStock(t *testing.T) {
+	listed := func(stock shop.Stock) shop.Product {
+		return shop.Product{Name: "Hard drive 8 TB", EAN: "0763649079409", MPN: "ST8000VN002", Stock: stock}
+	}
+	f := &fake{
+		results: map[string][]Candidate{"0763649079409": {{ID: "1", MPN: "ST8000VN002"}, {ID: "other", MPN: "WD80EFZZ"}, {ID: "2"}}},
+		pages:   map[string]shop.Product{"1": listed(shop.StockOut), "2": listed(shop.StockIn)},
+	}
+	got, err := f.find(ironWolf)
+	if err != nil || len(got) != 1 || got[0].Stock != shop.StockIn || !slices.Equal(f.read, []string{"1", "2"}) {
+		t.Errorf("got %+v, %v; read %q", got, err, f.read)
+	}
+
+	// Sold out everywhere, or the second page fails: the first is still the product.
+	down := errors.New("down")
+	for _, fail := range []error{nil, down} {
+		f.pages["2"], f.fail = listed(shop.StockOut), map[string]error{"2": fail}
+		f.asked = nil
+		got, err = f.find(ironWolf)
+		if !errors.Is(err, fail) || len(got) != 1 || got[0].Stock != shop.StockOut || len(f.asked) != 1 {
+			t.Errorf("got %+v, %v; asked %q", got, err, f.asked)
+		}
+	}
+}
+
 func TestFindReadsTheRightPartNumberFirst(t *testing.T) {
 	f := &fake{
 		fail: map[string]error{"0763649079409": shop.ErrNotFound},

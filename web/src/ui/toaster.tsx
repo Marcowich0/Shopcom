@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { keepFocus } from '../lib/focus.ts'
 import { Icon } from './icons.tsx'
 import { dismissToast, openDialogs, type Toast, toastStore } from './toast.ts'
 
@@ -58,13 +59,18 @@ function ToastView({ item, paused }: { item: Toast; paused: boolean }) {
           className="toast-action"
           onClick={() => {
             dismissToast(item.id)
+            keepFocus()
             item.action?.run()
           }}
         >
           {item.action.label}
         </button>
       )}
-      <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => dismissToast(item.id)}>
+      <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => {
+          dismissToast(item.id)
+          keepFocus()
+        }}
+      >
         <Icon name="close" size={16} />
       </button>
     </div>

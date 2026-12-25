@@ -9,8 +9,8 @@
 // # Shipping
 //
 // The page states one fee, 49 kr. on every product seen, without saying for which kind
-// of delivery. No page with the shop's general rule was found that programs may read,
-// so there is no DefaultShipping.
+// of delivery, so Product.ShippingUncertain is set. No page with the shop's general rule
+// was found that programs may read, so there is no DefaultShipping.
 package power
 
 import (
@@ -39,8 +39,9 @@ const (
 	host = "www.power.dk"
 	site = "https://" + host
 
-	// maxAge is when the product list is downloaded again. An old one is used until
-	// the new one is there.
+	// maxAge is when the product list is downloaded again. Searches wait for the new
+	// one, since products are missing in the old one. It is only used if the new one
+	// cannot be had.
 	maxAge = 7 * 24 * time.Hour
 	// retryAfter is the pause after a download that failed.
 	retryAfter = 30 * time.Minute
@@ -48,7 +49,7 @@ const (
 	downloadTimeout = 10 * time.Minute
 )
 
-// ErrNotReady means that the product list is not there yet. It is being downloaded, so
+// ErrNotReady means that there is no list, or only an old one. It is being downloaded, so
 // the same search works a little later.
 var ErrNotReady = errors.New("the list of products at Power is being downloaded, try again in a few minutes")
 
@@ -113,6 +114,7 @@ func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) 
 	}
 	p, err := page.ShopProduct()
 	p.ShopID, p.FetchedAt = ID, time.Now()
+	p.ShippingUncertain = p.Shipping != nil
 	if link, e := url.Parse(p.URL); e != nil || productID(link) != id {
 		p.URL = site + res.URL.EscapedPath()
 	}
@@ -120,7 +122,7 @@ func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) 
 }
 
 // Search looks for q in the product list and confirms the likely ones on their pages.
-// It returns ErrNotReady while there is no list.
+// It returns ErrNotReady while the list is being downloaded.
 func (c *Connector) Search(ctx context.Context, q shop.Query) ([]shop.Product, error) {
 	x, err := c.current()
 	if err != nil {
@@ -171,7 +173,7 @@ func (c *Connector) current() (*index, error) {
 		}()
 	}
 	switch {
-	case c.index != nil:
+	case c.index != nil && (c.updating == nil || now.Sub(c.index.made) <= maxAge):
 		return c.index, nil
 	case c.updating == nil && errors.Is(c.failure, shop.ErrNotFound):
 		// The missing page is the list, not the product.

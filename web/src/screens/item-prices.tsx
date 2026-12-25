@@ -11,6 +11,7 @@ import {
   formatMoney,
   formatWhen,
   parseDkk,
+  unitPriceAt,
 } from '../lib/format.ts'
 import { findLink, shopNameFrom } from '../lib/link.ts'
 import { Note, Price, ShopLink, StockLabel } from '../ui/bits.tsx'
@@ -31,7 +32,7 @@ export function Prices({ item }: { item: Item }) {
         Number(b.id === item.best?.offerId) - Number(a.id === item.best?.offerId) ||
         Number(a.priceDkk === null) - Number(b.priceDkk === null) ||
         Number(a.stock === 'out_of_stock') - Number(b.stock === 'out_of_stock') ||
-        (a.priceDkk ?? 0) - (b.priceDkk ?? 0),
+        (unitPriceAt(a, item.quantity) ?? 0) - (unitPriceAt(b, item.quantity) ?? 0),
     )
   const rejected = item.offers.filter((offer) => offer.state === 'rejected')
   const comparable = accepted.filter((offer) => offer.priceDkk !== null).length > 1
@@ -68,6 +69,7 @@ export function Prices({ item }: { item: Item }) {
 function OfferRow({ item, offer, shop, best }: { item: Item; offer: Offer; shop: Shop | undefined; best: boolean }) {
   const [editing, setEditing] = useState(false)
   const needsVariant = item.status === 'needs_variant'
+  const unit = unitPriceAt(offer, item.quantity)
   return (
     <li className="offer" data-out={offer.stock === 'out_of_stock' || undefined}>
       <div className="offer-shop">
@@ -80,15 +82,17 @@ function OfferRow({ item, offer, shop, best }: { item: Item; offer: Offer; shop:
           <span>{shippingText(offer, shop)}</span>
         </p>
         <p className="offer-age">{ageText(offer)}</p>
+        {listedText(offer) && <p className="offer-age">{listedText(offer)}</p>}
+        {!offer.manual && offer.quantityPrices.length > 0 && <QuantityPrices offer={offer} quantity={item.quantity} />}
         {offer.error && <p className="offer-error">Last check failed. {offer.error}</p>}
       </div>
       <div className="offer-price">
-        {offer.priceDkk === null ? (
+        {unit === null ? (
           <p className="offer-none">{needsVariant ? 'Depends on the variant' : 'No price'}</p>
         ) : (
-          <Price dkk={offer.priceDkk} />
+          <Price dkk={unit} />
         )}
-        {originalText(offer) && <p className="offer-original">{originalText(offer)}</p>}
+        {unit !== offer.priceDkk && <p className="offer-original">each, for {item.quantity}</p>}
       </div>
       <div className="offer-actions">
         {offer.url && (
@@ -157,13 +161,26 @@ function ageText(offer: Offer): string {
   return offer.checkedAt ? `Checked ${formatWhen(offer.checkedAt)}` : ''
 }
 
-function originalText(offer: Offer): string {
-  return [
-    offer.original && offer.original.currency !== 'DKK' && formatMoney(offer.original),
-    offer.vatAdded && '25% VAT added',
-  ]
-    .filter(Boolean)
-    .join(', ')
+/** What the shop's page says, when that is not the price shown here. */
+function listedText({ original, vat, manual }: Offer): string {
+  if (!original || manual) return ''
+  const listed = `Listed ${formatMoney(original)}`
+  if (vat === 'converted') return `${listed}, German VAT replaced by Danish`
+  if (vat === 'added') return `${listed} without VAT, 25% added`
+  return original.currency === 'DKK' ? '' : listed
+}
+
+function QuantityPrices({ offer, quantity }: { offer: Offer; quantity: number }) {
+  const used = offer.quantityPrices.findLast((step) => step.from <= quantity)
+  return (
+    <ul className="quantity-prices" aria-label={`Quantity discounts at ${offer.shopName}`}>
+      {offer.quantityPrices.map((step) => (
+        <li key={step.from} data-used={step === used || undefined}>
+          {step.from} or more: <strong>{formatDkk(step.priceDkk)}</strong> each
+        </li>
+      ))}
+    </ul>
+  )
 }
 
 function OfferDialog({
@@ -178,9 +195,11 @@ function OfferDialog({
   onClose: () => void
 }) {
   const form = useRef<HTMLFormElement>(null)
-  const [price, setPrice] = useState(offer.priceDkk === null ? '' : formatAmount(offer.priceDkk))
-  const [shipping, setShipping] = useState(offer.shippingDkk === null ? '' : formatAmount(offer.shippingDkk))
-  const [stock, setStock] = useState<Stock>(offer.stock)
+  // Only what was changed here is sent, also when the shop's price changes meanwhile.
+  const [before] = useState(offer)
+  const [price, setPrice] = useState(before.priceDkk === null ? '' : formatAmount(before.priceDkk))
+  const [shipping, setShipping] = useState(before.shippingDkk === null ? '' : formatAmount(before.shippingDkk))
+  const [stock, setStock] = useState<Stock>(before.stock)
   const [errors, setErrors] = useState<{ price?: string; shipping?: string }>({})
   const [removing, setRemoving] = useState(false)
   const [busy, run] = useBusy()
@@ -190,7 +209,7 @@ function OfferDialog({
     const priceDkk = parseDkk(price)
     const shippingDkk = parseDkk(shipping)
     const found: typeof errors = {}
-    if (priceDkk === null && (price.trim() || offer.priceDkk === null)) found.price = amountError
+    if (priceDkk === null && (price.trim() || before.priceDkk === null)) found.price = amountError
     if (shipping.trim() && shippingDkk === null) found.shipping = amountError
     setErrors(found)
     if (found.price || found.shipping) {
@@ -199,9 +218,9 @@ function OfferDialog({
     }
     // Only what changed: sending the price makes it Marc's own.
     const change: OfferPatch = {}
-    if (priceDkk !== null && priceDkk !== offer.priceDkk) change.priceDkk = priceDkk
-    if (shippingDkk !== offer.shippingDkk) change.shippingDkk = shippingDkk
-    if (stock !== offer.stock) change.stock = stock
+    if (priceDkk !== null && priceDkk !== before.priceDkk) change.priceDkk = priceDkk
+    if (shippingDkk !== before.shippingDkk) change.shippingDkk = shippingDkk
+    if (stock !== before.stock) change.stock = stock
     if (Object.keys(change).length === 0 || (await run(() => changeOffer(itemId, offer.id, change)))) onClose()
   }
 
@@ -230,10 +249,10 @@ function OfferDialog({
   return (
     <Dialog title={offer.shopName} onClose={onClose}>
       <form ref={form} className="form" onSubmit={(event) => void submit(event)} noValidate>
-        <p className="dialog-text">
-          {offer.name}
-          {offer.matchReason && <span className="field-hint">{offer.matchReason}</span>}
-        </p>
+        <div className="dialog-text">
+          <p>{offer.name}</p>
+          {offer.matchReason && <p className="field-hint">{offer.matchReason}</p>}
+        </div>
         <div className="form-row">
           <Field label="Price for one" error={errors.price} hint="With VAT">
             <AmountInput value={price} onChange={setPrice} />

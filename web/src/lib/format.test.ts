@@ -11,6 +11,8 @@ import {
   keepUnits,
   parseDkk,
   shorten,
+  unitPriceAt,
+  variantText,
 } from './format.ts'
 
 const plain = (text: string) => text.replaceAll('\u00a0', ' ')
@@ -21,8 +23,31 @@ test('amounts use Danish marks', () => {
   assert.equal(plain(formatDkkShort(5000)), '50 kr.')
   assert.equal(plain(formatDkkShort(4950)), '49,50 kr.')
   assert.equal(plain(formatDkk(-2000)), '\u221220,00 kr.')
-  assert.equal(plain(formatMoney({ minor: 1999, currency: 'EUR' })), '19,99 EUR')
+  assert.equal(plain(formatMoney({ minor: 1999, currency: 'EUR' })), '€19,99')
+  assert.equal(plain(formatMoney({ minor: 21900, currency: 'SEK' })), '219,00 SEK')
+  assert.equal(plain(formatMoney({ minor: 49840, currency: 'DKK' })), '498,40 kr.')
   assert.equal(plain(formatMoney({ minor: 2500, currency: 'JPY' })), '2.500 JPY')
+})
+
+test('a variant reads as a list', () => {
+  assert.equal(variantText('Black (10101) / Refill / 1 kg'), 'Black (10101), Refill, 1 kg')
+})
+
+test('the unit price follows the quantity, unless it was typed', () => {
+  const offer = {
+    priceDkk: 100,
+    manual: false,
+    quantityPrices: [
+      { from: 4, priceDkk: 90 },
+      { from: 10, priceDkk: 80 },
+    ],
+  }
+  assert.deepEqual(
+    [1, 3, 4, 9, 10, 50].map((quantity) => unitPriceAt(offer, quantity)),
+    [100, 100, 90, 90, 80, 80],
+  )
+  assert.equal(unitPriceAt({ ...offer, manual: true }, 10), 100)
+  assert.equal(unitPriceAt({ ...offer, priceDkk: null }, 10), null)
 })
 
 test('typed amounts are read as øre', () => {

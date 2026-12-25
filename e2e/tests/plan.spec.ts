@@ -1,5 +1,5 @@
 import { type Page } from '@playwright/test'
-import { expect, kr, links, row, screen, test } from './shopcom.ts'
+import { expect, kr, links, quantityOf, row, screen, test } from './shopcom.ts'
 
 /** The card of one shop in the plan or the history. */
 const order = (page: Page, shop: string) =>
@@ -62,6 +62,26 @@ test('moves an order to the history, and back again', async ({ page }) => {
   })
 })
 
+test('records nothing when the plan on screen is an old one', async ({ page, api }) => {
+  await page.goto('/plan')
+  const buy = order(page, 'Computersalg').getByRole('button', { name: /purchased/i })
+  await expect(buy).toBeVisible()
+  // On another device, two cards are needed now.
+  const card = (await api.items()).find(({ name }) => name.includes('SanDisk'))
+  await api.change(card?.id ?? 0, { quantity: 2 })
+
+  await buy.click()
+  await expect(page.getByRole('alert')).toContainText(/plan has changed/i)
+  await expect(kr(order(page, 'Computersalg'), '723,00')).toBeVisible()
+  expect(await api.items()).toHaveLength(2)
+
+  await buy.click()
+  await expect(order(page, 'Computersalg')).toBeHidden()
+  await expect(page.getByRole('alert')).toBeHidden()
+  await page.goto('/history')
+  await expect(kr(order(page, 'Computersalg'), '723,00')).toBeVisible()
+})
+
 test('follows a shipping rule that is changed in the settings', async ({ page }) => {
   await page.goto('/settings')
   await page.getByRole('button', { name: /edit.*computersalg/i }).click()
@@ -81,8 +101,9 @@ test('follows a shipping rule that is changed in the settings', async ({ page })
 test('counts the quantity, and leaves out what is for later or sold out', async ({ page, api }) => {
   await api.add(links.soldOut)
   await page.goto('/')
-  await row(page, /Tapo/).getByRole('button', { name: /more/i }).click()
-  await expect(row(page, /Tapo/).getByRole('textbox')).toHaveValue('2')
+  const quantity = await quantityOf(row(page, /Tapo/))
+  await quantity.getByRole('button', { name: /more/i }).click()
+  await expect(quantity.getByRole('textbox')).toHaveValue('2')
   await row(page, /SanDisk/).getByRole('button', { name: /later/i }).click()
   await expect(row(page, /SanDisk/).getByRole('button', { name: /buy now/i })).toBeVisible()
 

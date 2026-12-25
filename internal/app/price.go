@@ -45,22 +45,18 @@ func (p pricer) dkk(m shop.Money, vatIncluded bool) (amount int64, ok bool) {
 	return x.Minor, err == nil
 }
 
-// withVAT adds VAT in m's own currency.
-func withVAT(m shop.Money) shop.Money {
-	m.Minor = (m.Minor*125 + 50) / 100
-	return m
-}
-
-// price is the price of an offer that counts now.
+// price is the price per unit of an offer that counts now.
 type price struct {
 	dkk      *int64
 	at       time.Time
 	manual   bool
 	estimate bool
-	found    *int64 // what the shop shows, if Marc's own price differs and he has not answered yet
+	found    *int64 // what the shop asks for one, if Marc's own price differs and he has not answered yet
 }
 
-func (p pricer) price(o store.Offer) price {
+// price returns the price of o for one unit when quantity units are bought. A price that
+// Marc typed is the same for any quantity.
+func (p pricer) price(o store.Offer, quantity int64) price {
 	var found *int64
 	if o.Price != nil {
 		if v, ok := p.dkk(*o.Price, o.VATIncluded); ok {
@@ -68,6 +64,11 @@ func (p pricer) price(o store.Offer) price {
 		}
 	}
 	r := price{dkk: found, at: o.PriceAt}
+	for _, q := range o.QuantityPrices {
+		if v, ok := p.dkk(q.Price, o.VATIncluded); ok && int64(q.From) <= quantity {
+			r.dkk = &v
+		}
+	}
 	if o.ManualPrice != nil {
 		r = price{dkk: o.ManualPrice, at: o.ManualAt, manual: true}
 		switch {
@@ -102,9 +103,9 @@ func (p pricer) shipping(o store.Offer) *int64 {
 	return &v
 }
 
-// record adds the price of o to the history if it has changed.
+// record adds the price of o for one unit to the history if it has changed.
 func (p pricer) record(tx *store.Tx, o store.Offer) error {
-	pr := p.price(o)
+	pr := p.price(o, 1)
 	if pr.dkk == nil {
 		return nil
 	}

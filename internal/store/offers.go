@@ -34,16 +34,21 @@ type Offer struct {
 	Variant, VariantID string
 	State, Source      string
 	MatchReason        string
-	Price              *shop.Money // the last one the shop showed, as listed
-	VATIncluded        bool        // whether VAT is in Price and Shipping
-	PriceAt            time.Time   // when Price was last seen
-	PriceDeclined      bool        // Marc prefers his own price to this one
-	ManualPrice        *int64      // DKK with VAT
+	Price              *shop.Money // the last one the shop showed
+	VATIncluded        bool        // whether VAT is in Price, QuantityPrices and Shipping
+	VATConverted       bool        // whether Danish VAT replaced another country's
+	Listed             *shop.Money // what the shop showed, if Price was made from it
+	QuantityPrices     []shop.QuantityPrice
+	PriceAt            time.Time // when Price was last seen
+	PriceDeclined      bool      // Marc prefers his own price to this one
+	ManualPrice        *int64    // DKK with VAT
 	ManualAt           time.Time
 	Stock              shop.Stock
 	ManualStock        bool
 	Delivery           string
 	Shipping           *shop.Money
+	ShippingUncertain  bool // home delivery may cost more than Shipping
+	NoShippingRule     bool // the shop's own shipping rule leaves it out
 	ManualShipping     *int64
 	CheckedAt          time.Time
 	Error, ErrorCode   string // of the last check
@@ -51,20 +56,22 @@ type Offer struct {
 }
 
 const offerColumns = `o.id, o.item_id, o.shop_id, s.name, o.url, o.link, o.name, o.brand, o.ean, o.mpn, o.image_id, o.variant, o.variant_id,
-	o.state, o.source, o.match_reason, o.price, o.currency, o.vat_included, o.price_at, o.price_declined, o.manual_price, o.manual_at,
-	o.stock, o.manual_stock, o.delivery, o.shipping, o.ship_currency, o.manual_shipping, o.checked_at, o.error, o.error_code, o.created_at`
+	o.state, o.source, o.match_reason, o.price, o.currency, o.vat_included, o.vat_converted, o.listed, o.listed_currency,
+	o.quantity_prices, o.price_at, o.price_declined, o.manual_price, o.manual_at,
+	o.stock, o.manual_stock, o.delivery, o.shipping, o.ship_currency, o.ship_uncertain, o.no_ship_rule, o.manual_shipping, o.checked_at, o.error, o.error_code, o.created_at`
 
 const offerTables = ` FROM offers o JOIN shops s ON s.id = o.shop_id JOIN items i ON i.id = o.item_id `
 
 func scanOffer(scan func(...any) error) (Offer, error) {
 	var o Offer
-	var price, shipping *int64
-	var currency, shipCurrency string
+	var price, listed, shipping *int64
+	var currency, listedCurrency, shipCurrency string
 	err := scan(&o.ID, &o.ItemID, &o.ShopID, &o.ShopName, &o.URL, &o.Link, &o.Name, &o.Brand, &o.EAN, &o.MPN, ref{&o.ImageID},
-		&o.Variant, &o.VariantID, &o.State, &o.Source, &o.MatchReason, &price, &currency, &o.VATIncluded, ms{&o.PriceAt},
+		&o.Variant, &o.VariantID, &o.State, &o.Source, &o.MatchReason, &price, &currency, &o.VATIncluded, &o.VATConverted,
+		&listed, &listedCurrency, prices{&o.QuantityPrices}, ms{&o.PriceAt},
 		&o.PriceDeclined, &o.ManualPrice, ms{&o.ManualAt}, &o.Stock, &o.ManualStock, &o.Delivery, &shipping, &shipCurrency,
-		&o.ManualShipping, ms{&o.CheckedAt}, &o.Error, &o.ErrorCode, ms{&o.CreatedAt})
-	o.Price, o.Shipping = money(price, currency), money(shipping, shipCurrency)
+		&o.ShippingUncertain, &o.NoShippingRule, &o.ManualShipping, ms{&o.CheckedAt}, &o.Error, &o.ErrorCode, ms{&o.CreatedAt})
+	o.Price, o.Listed, o.Shipping = money(price, currency), money(listed, listedCurrency), money(shipping, shipCurrency)
 	return o, err
 }
 
@@ -85,27 +92,30 @@ func (t *Tx) ActiveOffer(id int64) (Offer, error) {
 
 func (o Offer) values() []any {
 	price, currency := amount(o.Price)
+	listed, listedCurrency := amount(o.Listed)
 	shipping, shipCurrency := amount(o.Shipping)
 	return []any{o.ShopID, o.URL, o.Link, o.Name, o.Brand, o.EAN, o.MPN, refTo(o.ImageID), o.Variant, o.VariantID, o.State, o.Source,
-		o.MatchReason, price, currency, o.VATIncluded, at(o.PriceAt), o.PriceDeclined, o.ManualPrice, at(o.ManualAt), o.Stock, o.ManualStock,
-		o.Delivery, shipping, shipCurrency, o.ManualShipping, at(o.CheckedAt), o.Error, o.ErrorCode}
+		o.MatchReason, price, currency, o.VATIncluded, o.VATConverted, listed, listedCurrency, pricesTo(o.QuantityPrices), at(o.PriceAt),
+		o.PriceDeclined, o.ManualPrice, at(o.ManualAt), o.Stock, o.ManualStock,
+		o.Delivery, shipping, shipCurrency, o.ShippingUncertain, o.NoShippingRule, o.ManualShipping, at(o.CheckedAt), o.Error, o.ErrorCode}
 }
 
 // InsertOffer adds o and returns its ID.
 func (t *Tx) InsertOffer(o Offer) (int64, error) {
 	return t.insert(`INSERT INTO offers (shop_id, url, link, name, brand, ean, mpn, image_id, variant, variant_id, state, source,
-		match_reason, price, currency, vat_included, price_at, price_declined, manual_price, manual_at, stock, manual_stock,
-		delivery, shipping, ship_currency, manual_shipping, checked_at, error, error_code, item_id, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		match_reason, price, currency, vat_included, vat_converted, listed, listed_currency, quantity_prices, price_at, price_declined,
+		manual_price, manual_at, stock, manual_stock, delivery, shipping, ship_currency, ship_uncertain, no_ship_rule, manual_shipping, checked_at, error, error_code, item_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		append(o.values(), o.ItemID, at(o.CreatedAt))...)
 }
 
 // UpdateOffer writes every field of o except its item, name of the shop and creation.
 func (t *Tx) UpdateOffer(o Offer) error {
 	return t.change(`UPDATE offers SET shop_id = ?, url = ?, link = ?, name = ?, brand = ?, ean = ?, mpn = ?, image_id = ?, variant = ?,
-		variant_id = ?, state = ?, source = ?, match_reason = ?, price = ?, currency = ?, vat_included = ?, price_at = ?,
+		variant_id = ?, state = ?, source = ?, match_reason = ?, price = ?, currency = ?, vat_included = ?, vat_converted = ?,
+		listed = ?, listed_currency = ?, quantity_prices = ?, price_at = ?,
 		price_declined = ?, manual_price = ?, manual_at = ?, stock = ?, manual_stock = ?, delivery = ?, shipping = ?,
-		ship_currency = ?, manual_shipping = ?, checked_at = ?, error = ?, error_code = ? WHERE id = ?`,
+		ship_currency = ?, ship_uncertain = ?, no_ship_rule = ?, manual_shipping = ?, checked_at = ?, error = ?, error_code = ? WHERE id = ?`,
 		append(o.values(), o.ID)...)
 }
 
@@ -121,6 +131,11 @@ func (t *Tx) SetAnswer(o Offer, accepted bool) error {
 // ForgetAnswer makes o an open question again.
 func (t *Tx) ForgetAnswer(o Offer) error {
 	return t.exec(`DELETE FROM answers WHERE item_id = ? AND shop_id = ? AND url = ? AND variant = ?`, o.ItemID, o.ShopID, o.URL, o.Variant)
+}
+
+// ForgetAnswers makes every offer of an item an open question again.
+func (t *Tx) ForgetAnswers(itemID int64) error {
+	return t.exec(`DELETE FROM answers WHERE item_id = ?`, itemID)
 }
 
 // Answer returns Marc's answer about o, and whether there is one.

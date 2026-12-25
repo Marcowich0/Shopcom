@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, links, row, screen, test } from './shopcom.ts'
+import { expect, links, quantityOf, row, screen, test } from './shopcom.ts'
 
 /** Whether the page is painted dark, whatever the way it is done. */
 const isDark = (page: Page) =>
@@ -89,6 +89,7 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.getByRole('button', { name: 'Add', exact: true }).click()
     const byHand = page.locator('li').filter({ hasText: 'elgiganten.dk' }).getByRole('button', { name: /by hand/i })
     await expect(byHand).toBeVisible()
+    await quantityOf(row(page, /SanDisk/))
     await look('the list with a link that failed')
     await byHand.click()
     await dialog.getByLabel('Product', { exact: true }).fill('')

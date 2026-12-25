@@ -12,6 +12,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -20,6 +21,8 @@ import (
 	"time"
 
 	_ "modernc.org/sqlite" // registers the "sqlite" driver
+
+	"github.com/Marcowich0/Shopcom/internal/shop"
 )
 
 // FileName is the database file in the data folder.
@@ -229,4 +232,23 @@ func refTo(id int64) any {
 		return nil
 	}
 	return id
+}
+
+// prices stores a list of quantity prices as JSON, and an empty one as "".
+type prices struct{ list *[]shop.QuantityPrice }
+
+func (p prices) Scan(v any) error {
+	*p.list = nil
+	if s, _ := v.(string); s != "" {
+		return json.Unmarshal([]byte(s), p.list)
+	}
+	return nil
+}
+
+func pricesTo(list []shop.QuantityPrice) string {
+	if len(list) == 0 {
+		return ""
+	}
+	b, _ := json.Marshal(list) // numbers and text cannot fail
+	return string(b)
 }

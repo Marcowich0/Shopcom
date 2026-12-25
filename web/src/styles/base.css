@@ -60,6 +60,13 @@ p {
   text-wrap: pretty;
 }
 
+/* Shops write long part numbers in names. */
+h1,
+h2,
+h3 {
+  overflow-wrap: anywhere;
+}
+
 ul,
 ol,
 dl,

@@ -49,6 +49,11 @@ export function useUpdateReady(): boolean {
 
 /** Only on request, so a half-typed form is never lost. */
 export function updateNow() {
+  // Another tab may have started it already. Then only this page is still the old one.
+  if (waiting?.state !== 'installed') {
+    location.reload()
+    return
+  }
   reloading = true
-  waiting?.postMessage('use-new-version')
+  waiting.postMessage('use-new-version')
 }

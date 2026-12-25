@@ -1,19 +1,25 @@
 import { type FormEvent, useEffect, useRef, useState } from 'react'
 import { changeItem } from '../api/actions.ts'
+import { ApiError } from '../api/client.ts'
 import type { Item, ItemPatch } from '../api/types.ts'
 import { useConnection } from '../lib/connection.ts'
+import { draftOf, dropDraft, keepDraft } from '../lib/drafts.ts'
+import { shorten } from '../lib/format.ts'
 import { Note } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { Field, TextInput } from '../ui/field.tsx'
+import { toast } from '../ui/toast.ts'
 
 /** Notes save themselves, a moment after typing stops and when leaving. */
 export function Notes({ item }: { item: Item }) {
   const { id, notes } = item
-  const [draft, setDraft] = useState<string | null>(null)
+  // What could not be saved last time is tried again.
+  const [draft, setDraft] = useState(() => draftOf(id))
   const [state, setState] = useState<'idle' | 'saving' | 'saved' | 'failed'>('idle')
   const writable = useConnection() === 'ok'
-  const pending = useRef<string | null>(null)
+  const pending = useRef(draft)
+  const shown = useRef(false)
 
   const save = async () => {
     const text = pending.current
@@ -22,39 +28,48 @@ export function Notes({ item }: { item: Item }) {
     setState('saving')
     try {
       await changeItem(id, { notes: text })
+      dropDraft(id, text)
       if (pending.current !== null) return
       setState('saved')
       setDraft(null)
-    } catch {
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'not_found') {
+        dropDraft(id, text)
+        return
+      }
       pending.current ??= text
       setState('failed')
+      // When signed out, the notes are saved after signing in again.
+      const signedOut = error instanceof ApiError && error.code === 'unauthorized'
+      if (!shown.current && !signedOut) {
+        toast(`Couldn't save the notes for ${shorten(item.name)}. Open it to try again.`, { kind: 'error' })
+      }
     }
   }
+  const saveNow = useRef(save)
+  useEffect(() => {
+    saveNow.current = save
+  })
 
   useEffect(() => {
     if (draft === null || pending.current === null) return
-    const timer = setTimeout(() => void save(), 900)
+    const timer = setTimeout(() => void saveNow.current(), 900)
     return () => clearTimeout(timer)
-    // `save` reads the newest text itself.
-    // oxlint-disable-next-line react/exhaustive-deps, react/exhaustive-effect-dependencies
   }, [draft])
 
   // Leaving the page or the app must not lose the last words.
   useEffect(() => {
-    const flush = () => {
-      const text = pending.current
-      pending.current = null
-      if (text !== null) void changeItem(id, { notes: text }).catch(() => {})
-    }
+    shown.current = true
     const hide = () => {
-      if (document.visibilityState === 'hidden') flush()
+      if (document.visibilityState === 'hidden') void saveNow.current()
     }
     document.addEventListener('visibilitychange', hide)
     return () => {
+      shown.current = false
       document.removeEventListener('visibilitychange', hide)
-      flush()
+      void saveNow.current()
     }
-  }, [id])
+  }, [])
 
   return (
     <section className="aside-block">
@@ -78,6 +93,7 @@ export function Notes({ item }: { item: Item }) {
         onChange={(event) => {
           setDraft(event.target.value)
           pending.current = event.target.value
+          keepDraft(id, event.target.value)
           setState('idle')
         }}
         onBlur={() => void save()}
@@ -92,11 +108,13 @@ export function Notes({ item }: { item: Item }) {
 }
 
 export function EditItemDialog({ item, onClose }: { item: Item; onClose: () => void }) {
+  // Only what was changed here is sent, also when the item changes meanwhile.
+  const [before] = useState(item)
   const [values, setValues] = useState({
-    name: item.name,
-    brand: item.brand ?? '',
-    mpn: item.mpn ?? '',
-    ean: item.ean ?? '',
+    name: before.name,
+    brand: before.brand ?? '',
+    mpn: before.mpn ?? '',
+    ean: before.ean ?? '',
     imageUrl: '',
   })
   const [error, setError] = useState<string | null>(null)
@@ -115,10 +133,10 @@ export function EditItemDialog({ item, onClose }: { item: Item; onClose: () => v
       return
     }
     const change: ItemPatch = {}
-    if (values.name.trim() !== item.name) change.name = values.name.trim()
+    if (values.name.trim() !== before.name) change.name = values.name.trim()
     for (const key of ['brand', 'mpn', 'ean'] as const) {
       const value = values[key].trim() || null
-      if (value !== item[key]) change[key] = value
+      if (value !== before[key]) change[key] = value
     }
     if (values.imageUrl.trim()) change.imageUrl = values.imageUrl.trim()
     if (Object.keys(change).length === 0) {

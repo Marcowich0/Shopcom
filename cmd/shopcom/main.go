@@ -136,12 +136,12 @@ func serve() error {
 }
 
 func healthcheck() error {
-	port, err := config.Port(os.Getenv)
+	address, err := config.Local(os.Getenv)
 	if err != nil {
 		return err
 	}
 	client := &http.Client{Timeout: 4 * time.Second, Transport: &http.Transport{Proxy: nil}}
-	res, err := client.Get("http://127.0.0.1:" + port + "/api/health")
+	res, err := client.Get("http://" + address + "/api/health")
 	if err != nil {
 		return err
 	}

@@ -24,6 +24,7 @@ export function Button({
   className = '',
   onClick,
   children,
+  'aria-disabled': disabled,
   ...rest
 }: ButtonProps) {
   const connection = useConnection()
@@ -35,7 +36,7 @@ export function Button({
       data-look={look}
       data-size={size}
       // Not `disabled`: it stays reachable by keyboard and can say why it doesn't work.
-      aria-disabled={busy || blocked || undefined}
+      aria-disabled={busy || blocked || disabled || undefined}
       aria-busy={busy || undefined}
       onClick={(event) => {
         if (busy || blocked) {
@@ -43,7 +44,7 @@ export function Button({
           if (blocked) toast(whyNoChanges[connection])
           return
         }
-        onClick?.(event)
+        if (!disabled) onClick?.(event)
       }}
       {...rest}
     >

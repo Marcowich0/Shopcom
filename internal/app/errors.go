@@ -40,11 +40,17 @@ func missing(what string, err error) error {
 	return err
 }
 
+// PendingError means that a picture is still being fetched from its shop.
+type PendingError struct{ Wait time.Duration }
+
+func (e *PendingError) Error() string { return "the picture is still being fetched" }
+
 // problem is what went wrong at a shop.
 type problem struct {
-	code    string
-	message string
-	retryAt time.Time // set if the shop is left alone for a while
+	code       string
+	message    string
+	retryAt    time.Time // set if the shop is left alone for a while
+	keyRefused bool      // there is an API key, but it does not work
 }
 
 // describe explains an error from the connector of a shop or from package fetch.
@@ -53,10 +59,12 @@ func (a *App) describe(shopID string, err error) problem {
 	switch {
 	case errors.As(err, &pause) && pause.Refused:
 		until := pause.Until.In(a.Location).Format("15:04")
-		return problem{CodeUnreachable, "The shop keeps refusing automated requests. Shopcom can try again after " + until + ".", pause.Until}
+		return problem{code: CodeUnreachable, message: "The shop keeps refusing automated requests. Shopcom can try again after " + until + ".", retryAt: pause.Until}
 	case errors.As(err, &pause):
 		until := pause.Until.In(a.Location).Format("15:04")
-		return problem{CodeUnreachable, "The shop asked for a pause. Shopcom can try again after " + until + ".", pause.Until}
+		return problem{code: CodeUnreachable, message: "The shop asked for a pause. Shopcom can try again after " + until + ".", retryAt: pause.Until}
+	case errors.Is(err, shop.ErrKeyRefused):
+		return problem{code: CodeNeedsKey, message: "The shop refused the API key. Check it in Settings.", keyRefused: true}
 	case errors.Is(err, shop.ErrNeedsKey) && a.Internet.Keys[shopID] == "":
 		return problem{code: CodeNeedsKey, message: "This server is not set up to read prices at this shop."}
 	case errors.Is(err, shop.ErrNeedsKey):

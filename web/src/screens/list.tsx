@@ -1,4 +1,4 @@
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { changeItem, refreshAll } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
@@ -6,11 +6,13 @@ import { ApiError } from '../api/client.ts'
 import type { ItemsResponse, ItemSummary, Refresh } from '../api/types.ts'
 import { type Adding, addLink, dismissAdding, useAdding } from '../lib/adding.ts'
 import { useConnection } from '../lib/connection.ts'
-import { count, formatDkk, formatWhen, keepUnits, shorten } from '../lib/format.ts'
+import { keepFocus, sameInNextRow } from '../lib/focus.ts'
+import { count, formatDkk, formatWhen, itemTitle, keepUnits } from '../lib/format.ts'
 import { findLink, hostOf } from '../lib/link.ts'
-import { Empty, LoadError, Loading, PageHead, Price, ProductImage, Skeleton, StaleNote } from '../ui/bits.tsx'
+import { matchesSearch } from '../lib/variants.ts'
+import { Empty, LoadError, Loading, PageHead, Price, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button, IconButton } from '../ui/button.tsx'
-import { Stepper } from '../ui/field.tsx'
+import { Stepper, TextInput } from '../ui/field.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
 import { HandForm } from './hand-form.tsx'
@@ -23,8 +25,6 @@ export function ListScreen() {
   const field = useRef<HTMLInputElement>(null)
   const retry = () => void store.fetch('/items')
 
-  const now = data?.items.filter((item) => item.priority === 'now') ?? []
-  const later = data?.items.filter((item) => item.priority === 'later') ?? []
 
   return (
     <div className="list-page">
@@ -57,14 +57,7 @@ export function ListScreen() {
               </Empty>
             )
           ) : (
-            <>
-              <Section title="Buy now" items={now} empty="Nothing to buy right now. Move something up from Later." />
-              <Section
-                title="Later"
-                items={later}
-                empty="Things you need, but not yet. They stay out of the buying plan."
-              />
-            </>
+            <Items items={data.items} />
           )
         ) : error ? (
           <LoadError error={error} retry={retry} what="the list" />
@@ -87,8 +80,8 @@ export function useAdd() {
     if (!added) return
     const { item, existed } = added
     const open = { label: 'Open', run: () => void navigate(`/items/${item.id}`) }
-    if (existed) toast(`${shorten(item.name)} is already on your list.`, { action: open })
-    else toast(`Added ${shorten(item.name)}.`, { action: open })
+    if (existed) toast(`${itemTitle(item)} is already on your list.`, { action: open })
+    else toast(`Added ${itemTitle(item)}.`, { action: open })
   }
 }
 
@@ -157,9 +150,9 @@ function AddingRow({ adding, onByHand }: { adding: Adding; onByHand: () => void 
   const host = hostOf(url)
   if (!error) {
     return (
-      <li className="adding-row" role="status">
+      <li className="adding-row">
         <span className="spinner" />
-        <div>
+        <div role="status">
           <p className="adding-title">Reading the page at {host}</p>
           <p className="adding-text">This can take a few seconds. You can add more meanwhile.</p>
         </div>
@@ -170,11 +163,13 @@ function AddingRow({ adding, onByHand }: { adding: Adding; onByHand: () => void 
   // Trying again only helps when the shop or the network was the trouble.
   const again = code !== 'blocked' && code !== 'not_product' && code !== 'needs_key' && code !== 'invalid'
   return (
-    <li className="adding-row" data-failed role="alert">
+    <li className="adding-row" data-failed>
       <Icon name="warning" />
       <div>
-        <p className="adding-title">Couldn't add the link from {host}</p>
-        <p className="adding-text">{error.message}</p>
+        <div role="alert">
+          <p className="adding-title">Couldn't add the link from {host}</p>
+          <p className="adding-text">{error.message}</p>
+        </div>
         <div className="adding-actions">
           <Button size="small" look="primary" writes onClick={onByHand}>
             Add it by hand
@@ -209,14 +204,67 @@ function RefreshState({ refresh }: { refresh: Refresh }) {
       <p role="status">
         {refresh.running
           ? `Checking prices, ${refresh.done} of ${refresh.total}`
-          : refresh.lastAt
-            ? `Prices from ${formatWhen(refresh.lastAt)}`
-            : 'Prices not checked yet'}
+          : refresh.lastAt && `Prices from ${formatWhen(refresh.lastAt)}`}
       </p>
       <Button size="small" icon="refresh" busy={running} writes onClick={() => void start()}>
         Refresh
       </Button>
     </div>
+  )
+}
+
+/** From this many items, looking for one takes longer than typing a part of its name. */
+const manyItems = 13
+
+function Items({ items }: { items: ItemSummary[] }) {
+  const [search, setSearch] = useState('')
+  const long = items.length >= manyItems
+  const wanted = long ? search.trim() : ''
+  const found = items.filter((item) =>
+    matchesSearch([item.name, item.variant, item.brand, item.best?.shopName].join(' '), wanted),
+  )
+  const now = found.filter((item) => item.priority === 'now')
+  const later = found.filter((item) => item.priority === 'later')
+  const searching = wanted !== ''
+
+  return (
+    <>
+      {long && (
+        <div className="list-find">
+          <span className="search-field">
+            <Icon name="search" />
+            <TextInput
+              type="search"
+              aria-label="Find in the list"
+              placeholder={`Find in ${items.length} items`}
+              autoComplete="off"
+              value={search}
+              onChange={setSearch}
+            />
+          </span>
+          <p role="status">{searching && found.length > 0 && `${found.length} of ${count(items.length, 'item')}`}</p>
+        </div>
+      )}
+      {searching && found.length === 0 && (
+        <div className="list-none">
+          <p role="status">Nothing on the list matches “{wanted}”.</p>
+          <Button
+            onClick={() => {
+              setSearch('')
+              keepFocus()
+            }}
+          >
+            Show all {items.length} items
+          </Button>
+        </div>
+      )}
+      {(!searching || now.length > 0) && (
+        <Section title="Buy now" items={now} empty="Nothing to buy right now. Move something up from Later." />
+      )}
+      {(!searching || later.length > 0) && (
+        <Section title="Later" items={later} empty="Things you need, but not yet. They stay out of the buying plan." />
+      )}
+    </>
   )
 }
 
@@ -240,49 +288,81 @@ function Section({ title, items, empty }: { title: string; items: ItemSummary[];
 }
 
 function ItemRow({ item }: { item: ItemSummary }) {
-  const { id, name, best, quantity } = item
-  const change = (patch: Parameters<typeof changeItem>[1]) => changeItem(id, patch).catch(toastError)
-  const move = () => {
-    const priority = item.priority === 'now' ? 'later' : 'now'
-    void change({ priority })
-    toast(`Moved ${shorten(name)} to ${priority === 'now' ? 'Buy now' : 'Later'}.`, {
-      action: { label: 'Undo', run: () => void change({ priority: item.priority }) },
-    })
+  const { id, name, best, quantity, priority } = item
+  const [counting, setCounting] = useState(false)
+  const stepper = useId()
+  const change = (patch: Parameters<typeof changeItem>[1]) => changeItem(id, patch)
+  const page = { to: `/items/${id}`, state: { fromList: true } }
+  const other = priority === 'now' ? 'Later' : 'Buy now'
+
+  const move = async (button: HTMLElement) => {
+    keepFocus(sameInNextRow(button))
+    try {
+      await change({ priority: priority === 'now' ? 'later' : 'now' })
+      toast(`Moved ${itemTitle(item)} to ${other}.`, {
+        action: { label: 'Undo', run: () => void change({ priority }).catch(toastError) },
+      })
+    } catch (error) {
+      toastError(error)
+    }
   }
 
   return (
     <li className="item-row">
-      <Link to={`/items/${id}`} tabIndex={-1} aria-hidden="true" className="item-image">
-        <ProductImage src={item.imageUrl} size="medium" />
+      <Link {...page} tabIndex={-1} aria-hidden="true" className="item-image">
+        <ProductImage src={item.imageUrl} size="row" />
       </Link>
       <div className="item-text">
-        <Link to={`/items/${id}`} className="item-name">
+        <Link {...page} className="item-name">
           {keepUnits(name)}
         </Link>
-        <ItemStatusLine item={item} />
+        <Variant of={item.variant} />
       </div>
       <div className="item-price">
         {best ? (
           <>
             <Price dkk={best.priceDkk} />
             <p className="item-shop">{best.shopName}</p>
-            {quantity > 1 ? (
-              <p className="item-total">{`${quantity} for ${formatDkk(best.priceDkk * quantity)}`}</p>
-            ) : (
-              best.estimate && <p className="item-total estimate">Old price</p>
-            )}
+            {quantity > 1 && <p className="item-total">{`${quantity} for ${formatDkk(best.priceDkk * quantity)}`}</p>}
+            {best.estimate && <p className="item-total estimate">Old price</p>}
           </>
         ) : (
           <p className="item-no-price">{item.status === 'searching' ? 'Looking…' : 'No price'}</p>
         )}
       </div>
-      <div className="item-actions">
-        <Stepper value={quantity} label={`Quantity of ${name}`} onChange={(next) => void change({ quantity: next })} />
-        <Button look="quiet" size="small" writes icon={item.priority === 'now' ? 'lower' : 'raise'} onClick={move}>
-          Move to {item.priority === 'now' ? 'Later' : 'Buy now'}
-          <span className="hidden">: {name}</span>
-        </Button>
+      <ItemStatusLine item={item} />
+      {/* A phone has room for the number alone, and opens the stepper below the row. */}
+      <button
+        type="button"
+        className="item-count"
+        aria-expanded={counting}
+        aria-controls={stepper}
+        aria-label={`Quantity of ${name}: ${quantity}`}
+        onClick={() => setCounting(!counting)}
+      >
+        {quantity}
+        <Icon name="down" size={14} />
+      </button>
+      <div className="item-stepper" id={stepper} data-open={counting || undefined}>
+        <span aria-hidden="true">Quantity</span>
+        <Stepper
+          value={quantity}
+          label={`Quantity of ${name}`}
+          onChange={(next) => void change({ quantity: next }).catch(toastError)}
+        />
       </div>
+      <Button
+        look="quiet"
+        size="small"
+        className="item-move"
+        writes
+        icon={priority === 'now' ? 'lower' : 'raise'}
+        title={`Move to ${other}`}
+        onClick={(event) => void move(event.currentTarget)}
+      >
+        Move to {other}
+        <span className="hidden">: {name}</span>
+      </Button>
     </li>
   )
 }
@@ -308,13 +388,14 @@ function ItemStatusLine({ item }: { item: ItemSummary }) {
         Out of stock everywhere
       </p>
     )
-  if (item.offerCount > 1) return <p className="item-status">Cheapest of {item.offerCount} shops</p>
-  return <p className="item-status">{item.best?.manual ? 'Price typed by hand' : item.brand}</p>
+  if (item.offerCount > 1) return <p className="item-status" data-minor>Cheapest of {item.offerCount} shops</p>
+  const text = item.best?.manual ? 'Price typed by hand' : item.brand
+  return text && <p className="item-status" data-minor>{text}</p>
 }
 
 function Todo({ to, children }: { to: string; children: React.ReactNode }) {
   return (
-    <Link to={to} className="item-todo">
+    <Link to={to} state={{ fromList: true }} className="item-todo">
       {children}
       <Icon name="next" size={14} />
     </Link>
@@ -329,7 +410,7 @@ function ListSkeleton() {
         <ul className="sheet">
           {[70, 52, 64, 45].map((width) => (
             <li className="item-row" key={width}>
-              <Skeleton width={72} height={72} />
+              <Skeleton width={56} height={56} />
               <div className="item-text">
                 <Skeleton width={`${width}%`} height={16} />
                 <Skeleton width="30%" />

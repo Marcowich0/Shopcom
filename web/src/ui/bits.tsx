@@ -1,8 +1,9 @@
-import { type ReactNode, useState } from 'react'
+import type { ReactNode } from 'react'
 import { ConnectionError } from '../api/client.ts'
 import type { Stock } from '../api/types.ts'
 import { useConnection, whyNoChanges } from '../lib/connection.ts'
-import { deliveryText, formatAmount, formatWhen, sentence } from '../lib/format.ts'
+import { deliveryText, formatAmount, formatWhen, sentence, variantText } from '../lib/format.ts'
+import { usePicture } from '../lib/pictures.ts'
 import { Button } from './button.tsx'
 import { Icon, type IconName } from './icons.tsx'
 
@@ -10,14 +11,14 @@ import { Icon, type IconName } from './icons.tsx'
  * A product picture. Shops photograph on white, so every picture sits on a light tile, in
  * dark mode too, and is multiplied into it. The white edges disappear.
  */
-export function ProductImage({ src, size }: { src: string | null; size: 'small' | 'medium' | 'large' }) {
-  const [failed, setFailed] = useState<string | null>(null)
+export function ProductImage({ src, size }: { src: string | null; size: 'small' | 'row' | 'medium' | 'large' }) {
+  const { attempt, missing, failed } = usePicture(src)
   return (
     <span className="product-image" data-size={size}>
-      {src && failed !== src ? (
-        <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(src)} />
+      {src && !missing ? (
+        <img key={attempt} src={src} alt="" loading="lazy" decoding="async" onError={failed} />
       ) : (
-        <Icon name="image" size={size === 'small' ? 20 : 28} />
+        <Icon name="image" size={size === 'small' ? 20 : size === 'row' ? 24 : 28} />
       )}
     </span>
   )
@@ -31,6 +32,11 @@ export function Price({ dkk, className = '' }: { dkk: number; className?: string
       <span className="price-unit">{'\u00a0'}kr.</span>
     </span>
   )
+}
+
+/** The chosen colour, size or kind, under the name of an item. */
+export function Variant({ of }: { of: string | null | undefined }) {
+  return of ? <p className="variant-chosen">{variantText(of)}</p> : null
 }
 
 const stockText: Record<Stock, string> = {

@@ -3,8 +3,9 @@ import { undoPurchase } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
 import type { Purchase, PurchasesResponse } from '../api/types.ts'
 import { useBusy } from '../lib/busy.ts'
-import { formatDate, formatDkk, formatMonth, formatTime, keepUnits } from '../lib/format.ts'
-import { Empty, LoadError, Loading, PageHead, Price, ProductImage, ShopLink, Skeleton, StaleNote } from '../ui/bits.tsx'
+import { formatDate, formatDkk, formatMonth, formatTime, itemTitle, keepUnits } from '../lib/format.ts'
+import { keepFocus } from '../lib/focus.ts'
+import { Empty, LoadError, Loading, PageHead, Price, ProductImage, ShopLink, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { toast } from '../ui/toast.ts'
 
@@ -69,6 +70,7 @@ function byMonth(purchases: Purchase[]) {
 function PurchaseCard({ purchase }: { purchase: Purchase }) {
   const [busy, run] = useBusy()
   const undo = async () => {
+    keepFocus()
     if (await run(() => undoPurchase(purchase.id))) {
       toast(`What you bought at ${purchase.shopName} is back on the list.`)
     }
@@ -94,8 +96,9 @@ function PurchaseCard({ purchase }: { purchase: Purchase }) {
             <ProductImage src={line.imageUrl} size="small" />
             <div>
               <p className="purchase-name">{keepUnits(line.name)}</p>
+              <Variant of={line.variant} />
               {line.url && (
-                <ShopLink href={line.url} label={`Open at ${purchase.shopName}: ${line.name}`}>
+                <ShopLink href={line.url} label={`Open at ${purchase.shopName}: ${itemTitle(line)}`}>
                   Open
                 </ShopLink>
               )}

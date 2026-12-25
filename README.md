@@ -100,8 +100,10 @@ What cannot be read can be typed in by hand.
 
 **AV-Cables** answers automated requests through an official interface, which asks for the
 public https address of an *agent profile*: a small file that says what the caller can do.
-Put a copy of [docs/agent-profile.json](docs/agent-profile.json) at an address of your own
-and set `SHOPCOM_UCP_PROFILE_URL` to it. The shop sees that address.
+Put a copy of [docs/agent-profile.json](docs/agent-profile.json) on the web and set
+`SHOPCOM_UCP_PROFILE_URL` to its address. The shop gets that address with every search, so
+use a neutral one that has neither your name nor this project in it. Addresses at GitHub are
+refused for that reason.
 
 **Farnell** needs a key for its
 [Product Search API](https://partner.element14.com/docs), which you enter in Settings.

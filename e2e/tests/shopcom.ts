@@ -127,6 +127,15 @@ class Api {
     return item
   }
 
+  async change(id: number, change: { priority?: 'now' | 'later'; quantity?: number }) {
+    await this.#call('PATCH', `/items/${id}`, change)
+  }
+
+  /** Puts something on the list that no shop is asked about. */
+  async addByHand(name: string) {
+    await this.#call('POST', '/items', { name, shopName: 'Corner shop', priceDkk: 5000, priority: 'later' })
+  }
+
   async searched() {
     await expect
       .poll(async () => (await this.items()).filter((item) => item.status === 'searching'), {
@@ -177,6 +186,13 @@ export const test = base.extend<{ server: Server; api: Api; calm: void }>({
 /** An item in the list, or a line in the plan or the history. */
 export const row = (page: Page | Locator, name: RegExp): Locator =>
   page.getByRole('listitem').filter({ hasText: name })
+
+/** The buttons for the quantity of a row in the list. A phone shows them after a tap on the number. */
+export async function quantityOf(item: Locator): Promise<Locator> {
+  const number = item.getByRole('button', { name: /^quantity/i })
+  if (await number.isVisible()) await number.click()
+  return item.getByRole('group', { name: /^quantity/i })
+}
 
 /** The heading of the page, which says which screen this is. */
 export const screen = (page: Page, name: RegExp): Locator => page.getByRole('heading', { level: 1, name })

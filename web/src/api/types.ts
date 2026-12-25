@@ -20,6 +20,9 @@ export type Shop = {
   retryAt: string | null
 }
 
+/** What was done to the listed price: nothing, 25% added, or another country's VAT replaced. */
+export type Vat = 'included' | 'added' | 'converted'
+
 export type Offer = {
   id: number
   shopId: string
@@ -30,7 +33,10 @@ export type Offer = {
   variant: string | null
   priceDkk: number | null
   original: Money | null
+  vat: Vat
   vatAdded: boolean
+  /** The unit price from a certain quantity, by rising quantity. */
+  quantityPrices: { from: number; priceDkk: number }[]
   manual: boolean
   priceAt: string | null
   estimate: boolean
@@ -51,6 +57,7 @@ type ItemStatus = 'ready' | 'searching' | 'needs_variant' | 'needs_price'
 export type ItemSummary = {
   id: number
   name: string
+  variant: string | null
   imageUrl: string | null
   brand: string | null
   priority: Priority
@@ -109,6 +116,7 @@ export type PlanLine = {
   itemId: number
   offerId: number
   name: string
+  variant: string | null
   imageUrl: string | null
   url: string
   quantity: number
@@ -181,6 +189,7 @@ export type Purchase = {
   at: string
   lines: {
     name: string
+    variant: string | null
     imageUrl: string | null
     url: string | null
     quantity: number

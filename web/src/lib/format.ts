@@ -23,7 +23,9 @@ export function formatAmount(ore: number): string {
   return sign(amount.format(ore / 100))
 }
 
-/** A price in its original currency: `19,99 EUR`. Currencies without cents keep none. */
+const symbols: Record<string, string> = { EUR: '\u20ac', USD: '$', GBP: '\u00a3' }
+
+/** A price in its original currency: `€19,99`, `219,00 SEK`. Currencies without cents keep none. */
 export function formatMoney(money: { minor: number; currency: string }): string {
   let digits = 2
   try {
@@ -37,7 +39,9 @@ export function formatMoney(money: { minor: number; currency: string }): string 
     minimumFractionDigits: digits,
     maximumFractionDigits: digits,
   }).format(money.minor / 10 ** digits)
-  return `${value}${nbsp}${money.currency}`
+  if (money.currency === 'DKK') return `${value}${nbsp}kr.`
+  const symbol = symbols[money.currency]
+  return symbol ? `${symbol}${value}` : `${value}${nbsp}${money.currency}`
 }
 
 /** Hyphen-minus becomes a real minus sign. */
@@ -153,6 +157,25 @@ export function count(n: number, one: string, many = `${one}s`): string {
 export function shorten(name: string, most = 44): string {
   if (name.length <= most) return name
   return `${name.slice(0, most).replace(/[\s,.(-]+\S*$/, '')}\u2026`
+}
+
+/** `Black (10101) / Refill / 1 kg` as shops write it, as `Black (10101), Refill, 1 kg`. */
+export function variantText(variant: string): string {
+  return variant.split(' / ').join(', ')
+}
+
+/** What an item is called in a message. */
+export function itemTitle({ name, variant }: { name: string; variant?: string | null }): string {
+  return variant ? `${shorten(name, 28)}, ${shorten(variantText(variant), 28)}` : shorten(name)
+}
+
+/** The price of each when `quantity` are bought, with the shop's quantity discounts. */
+export function unitPriceAt(
+  offer: { priceDkk: number | null; manual: boolean; quantityPrices: { from: number; priceDkk: number }[] },
+  quantity: number,
+): number | null {
+  const discount = offer.manual ? undefined : offer.quantityPrices.findLast((step) => step.from <= quantity)
+  return offer.priceDkk === null ? null : (discount?.priceDkk ?? offer.priceDkk)
 }
 
 /** Ends a sentence, unless a date or an amount already did: `12. dec.`, `50 kr.` */

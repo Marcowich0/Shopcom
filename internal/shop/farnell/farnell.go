@@ -7,9 +7,10 @@
 //
 //   - Without a key the error is both shop.ErrPartial and shop.ErrNeedsKey: the item
 //     can be made, and the other shops searched for the part number.
-//   - If the key is refused, the error is shop.ErrNeedsKey. For other failures it is
-//     the error from package fetch. Neither is shop.ErrPartial, so that a price that
-//     was read earlier is not taken to be gone.
+//   - If the key is refused, the error is shop.ErrKeyRefused. If the key has been used
+//     too often it is a *fetch.BackoffError, and nothing is asked until that time. For
+//     other failures it is the error from package fetch. None of them is
+//     shop.ErrPartial, so that a price that was read earlier is not taken to be gone.
 //
 // A part number in a link is written with dashes for other separators, so "0001.1001"
 // becomes "0001-1001". Then the other shops do not match it until Marc corrects it, or
@@ -30,6 +31,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/extract"
@@ -41,19 +43,29 @@ import (
 const ID = "farnell"
 
 const (
-	api        = "https://api.element14.com/catalog/products"
+	apiHost    = "api.element14.com"
+	api        = "https://" + apiHost + "/catalog/products"
 	store      = "dk.farnell.com"
 	currency   = "DKK"
 	maxResults = 5
 )
 
-// ErrLimit means that the key has been used too often for now.
-var ErrLimit = errors.New("the limit for the Farnell API key is reached")
+// How long a key is left alone when it is over a limit. The API has one per second and
+// one per day, and does not say when they end.
+const (
+	pauseSecond = time.Minute
+	pauseDay    = time.Hour
+)
 
 // Connector reads Farnell.
 type Connector struct {
 	client *fetch.Client
 	key    func() string
+
+	mu sync.Mutex
+	// tired is the key that is over its limit, until rested.
+	tired  string
+	rested time.Time
 }
 
 // New returns a Connector. key is called for each request, so that the key can change
@@ -144,6 +156,9 @@ func (c *Connector) query(ctx context.Context, term string) ([]item, error) {
 	if key == "" {
 		return nil, errNoKey
 	}
+	if err := c.pause(key); err != nil {
+		return nil, err
+	}
 	res, err := c.client.Get(ctx, api+"?"+url.Values{
 		"callInfo.responseDataFormat":     {"JSON"},
 		"callInfo.apiKey":                 {key},
@@ -158,16 +173,36 @@ func (c *Connector) query(ctx context.Context, term string) ([]item, error) {
 	case errors.As(err, &status):
 		body := strings.ToLower(string(status.Body))
 		switch {
-		case strings.Contains(body, "over qps") || strings.Contains(body, "over rate"):
-			return nil, ErrLimit
+		case strings.Contains(body, "over qps"), strings.Contains(body, "per second"):
+			return nil, c.tire(key, pauseSecond)
+		case strings.Contains(body, "over rate"):
+			return nil, c.tire(key, pauseDay)
 		case status.Code == http.StatusUnauthorized || status.Code == http.StatusForbidden:
-			return nil, fmt.Errorf("Farnell refused the API key: %w", shop.ErrNeedsKey)
+			return nil, fmt.Errorf("Farnell: %w", shop.ErrKeyRefused)
 		}
 		return nil, fmt.Errorf("the Farnell API answered with status %d", status.Code)
 	case err != nil:
 		return nil, err
 	}
 	return parse(res.Body)
+}
+
+// tire leaves key alone for d.
+func (c *Connector) tire(key string, d time.Duration) error {
+	c.mu.Lock()
+	c.tired, c.rested = key, time.Now().Add(d)
+	c.mu.Unlock()
+	return c.pause(key)
+}
+
+// pause returns an error while key is over its limit. A new key starts afresh.
+func (c *Connector) pause(key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if key == c.tired && time.Now().Before(c.rested) {
+		return &fetch.BackoffError{Host: apiHost, Until: c.rested}
+	}
+	return nil
 }
 
 // item is a product in the API's answer, with the fields of response group "large".

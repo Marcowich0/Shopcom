@@ -16,8 +16,10 @@ export function savingOf(group: PlanGroup): number {
 
 /** Where the shipping price comes from, in a few words. */
 export function shippingText(order: PlanOrder): string {
-  if (order.shippingSource === 'default') return 'Estimate. The shop states no price, so 50 kr. is used'
-  return order.shippingEstimate ? `Estimate. ${sourceText(order)}` : sourceText(order)
+  if (order.shippingSource === 'default') return 'Estimate. The shop states no price, so 50\u00a0kr. is used'
+  if (!order.shippingEstimate) return sourceText(order)
+  if (order.shippingSource === 'page') return "Estimate. From the product's page, and may cost more"
+  return `Estimate. ${sourceText(order)}`
 }
 
 function sourceText(order: PlanOrder): string {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/match"
@@ -195,13 +196,14 @@ func (a *App) searchOnce(ctx context.Context, itemID int64, shopID string) (done
 	return done, err
 }
 
-// saveSearch judges what a shop returned and stores it.
+// saveSearch judges what a shop returned and stores it. learned is true if there are now
+// other searches to start.
 func (a *App) saveSearch(tx *store.Tx, s store.Search, products []shop.Product, failure *problem) (done, learned bool, err error) {
 	i, err := tx.ActiveItem(s.ItemID)
 	if err != nil {
 		return false, false, err
 	}
-	if failure != nil && failure.code == CodeNeedsKey {
+	if failure != nil && failure.code == CodeNeedsKey && !failure.keyRefused {
 		return true, false, tx.DeleteSearch(s.ItemID, s.ShopID)
 	}
 	if err := noteShop(tx, s.ShopID, failure); err != nil {
@@ -219,7 +221,8 @@ func (a *App) saveSearch(tx *store.Tx, s store.Search, products []shop.Product, 
 		return done, false, err
 	}
 
-	if err := a.saveCandidates(tx, i, s.ShopID, products); err != nil {
+	before := i
+	if err := a.saveCandidates(tx, &i, s.ShopID, products); err != nil {
 		return false, false, err
 	}
 	if learned, err = a.judge(tx, &i); err != nil {
@@ -238,14 +241,15 @@ func (a *App) saveSearch(tx *store.Tx, s store.Search, products []shop.Product, 
 	if done, err = tx.FinishSearch(s); err != nil {
 		return false, false, err
 	}
-	if learned {
-		err = a.queueUnmatched(tx, i)
+	// The shops are also asked again if i had learned a code from a wrong product.
+	if news := learned || i.EAN != before.EAN || i.MPN != before.MPN; news {
+		return done, true, a.queueUnmatched(tx, i)
 	}
-	return done, learned, err
+	return done, false, nil
 }
 
 // saveCandidates stores the products a shop returned that are or may be i.
-func (a *App) saveCandidates(tx *store.Tx, i store.Item, shopID string, products []shop.Product) error {
+func (a *App) saveCandidates(tx *store.Tx, i *store.Item, shopID string, products []shop.Product) error {
 	pr := a.pricer()
 	have, err := tx.OffersOf(i.ID)
 	if err != nil {
@@ -258,18 +262,29 @@ func (a *App) saveCandidates(tx *store.Tx, i store.Item, shopID string, products
 		if p.URL == "" || p.Name == "" {
 			continue
 		}
-		r := match.Compare(query(i), p)
 		if known := find(have, shopID, p.URL, p.Variant); known != nil {
-			if err := apply(tx, known, p, false, pr.now); err != nil {
+			gone, err := renew(tx, known, p, false, pr.now)
+			if err != nil {
 				return err
 			}
-			known.CheckedAt, known.Error, known.ErrorCode = pr.now, "", ""
-			if err := errors.Join(tx.UpdateOffer(*known), pr.record(tx, *known)); err != nil {
+			if !gone {
+				if err := errors.Join(tx.UpdateOffer(*known), pr.record(tx, *known)); err != nil {
+					return err
+				}
+				certain = certain || known.State == store.Accepted
+				continue
+			}
+			// The link now leads to another product, which may or may not be i.
+			if learnedFrom(*i, known.ID) {
+				unlearn(i)
+			}
+			if err := tx.DeleteOffer(known.ID); err != nil {
 				return err
 			}
-			certain = certain || known.State == store.Accepted
-			continue
+			id := known.ID
+			have = slices.DeleteFunc(have, func(o store.Offer) bool { return o.ID == id })
 		}
+		r := match.Compare(query(*i), p)
 		if r.Verdict == match.Different {
 			continue
 		}
@@ -343,15 +358,13 @@ func (a *App) judge(tx *store.Tx, i *store.Item) (learned bool, err error) {
 		}
 		again := false
 		for _, o := range offers {
-			if o.Source == store.FromSearch {
-				_, answered, err := tx.Answer(o)
-				if err != nil {
+			open, err := openQuestion(tx, o)
+			if err != nil {
+				return false, err
+			}
+			if open {
+				if o.State, o.MatchReason, err = rejudge(tx, *i, o); err != nil {
 					return false, err
-				}
-				if !answered {
-					if o.State, o.MatchReason, err = rejudge(tx, *i, o); err != nil {
-						return false, err
-					}
 				}
 			}
 			if o.State == store.Accepted && learn(i, o) {

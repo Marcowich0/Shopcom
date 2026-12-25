@@ -39,8 +39,26 @@ const (
 
 var teamDomain = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$`)
 
-// Port reads only the port, for the health check.
-func Port(getenv func(string) string) (string, error) {
+var atGitHub = regexp.MustCompile(`(?i)(^|\.)(github\.com|github\.io|githubusercontent\.com)$`)
+
+// placeholder is what a deployment leaves behind when it has no value for a variable.
+// Unnoticed, it would become the password.
+var placeholder = regexp.MustCompile(`\[\[[^\[\]]*\]\]|^\$\{[^{}]*\}$|^\{\{[^{}]*\}\}$`)
+
+// Local returns the address at which the server can be reached from the same machine,
+// for the health check.
+func Local(getenv func(string) string) (string, error) {
+	port, err := readPort(getenv)
+	host := getenv("SHOPCOM_HOST")
+	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
+		if host = "127.0.0.1"; ip != nil && ip.To4() == nil {
+			host = "::1"
+		}
+	}
+	return net.JoinHostPort(host, port), err
+}
+
+func readPort(getenv func(string) string) (string, error) {
 	port := or(getenv("SHOPCOM_PORT"), defaultPort)
 	if n, err := strconv.Atoi(port); err != nil || n < 1 || n > 65535 {
 		return "", fmt.Errorf("SHOPCOM_PORT must be a port number, not %q", port)
@@ -53,8 +71,16 @@ func Port(getenv func(string) string) (string, error) {
 func Load(getenv func(string) string) (Config, error) {
 	var errs []error
 	wrong := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
+	get := func(name string) string {
+		v := getenv(name)
+		if placeholder.MatchString(v) {
+			wrong("%s was never filled in: it still is a placeholder", name)
+			return ""
+		}
+		return v
+	}
 	flag := func(name string) bool {
-		switch v := getenv(name); v {
+		switch v := get(name); v {
 		case "", "false":
 		case "true":
 			return true
@@ -65,18 +91,18 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{
-		Data:            or(getenv("SHOPCOM_DATA"), defaultData),
-		InitialPassword: getenv("SHOPCOM_INITIAL_PASSWORD"),
+		Data:            or(get("SHOPCOM_DATA"), defaultData),
+		InitialPassword: get("SHOPCOM_INITIAL_PASSWORD"),
 		PlainHTTP:       flag("SHOPCOM_PLAIN_HTTP"),
-		UCPProfileURL:   getenv("SHOPCOM_UCP_PROFILE_URL"),
-		AccessTeam:      strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(getenv("SHOPCOM_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
-		AccessAudience:  getenv("SHOPCOM_ACCESS_AUD"),
+		UCPProfileURL:   get("SHOPCOM_UCP_PROFILE_URL"),
+		AccessTeam:      strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(get("SHOPCOM_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
+		AccessAudience:  get("SHOPCOM_ACCESS_AUD"),
 	}
-	port, err := Port(getenv)
+	port, err := readPort(get)
 	if err != nil {
 		errs = append(errs, err)
 	}
-	host := getenv("SHOPCOM_HOST")
+	host := get("SHOPCOM_HOST")
 	if host != "" && net.ParseIP(host) == nil {
 		wrong("SHOPCOM_HOST must be an IP address, not %q", host)
 	}
@@ -98,9 +124,12 @@ func Load(getenv func(string) string) (Config, error) {
 	if c.UCPProfileURL != "" {
 		if u, err := url.Parse(c.UCPProfileURL); err != nil || u.Scheme != "https" || u.Host == "" {
 			wrong("SHOPCOM_UCP_PROFILE_URL must be an https address")
+		} else if atGitHub.MatchString(u.Hostname()) {
+			// The shop gets the address with every search.
+			wrong("SHOPCOM_UCP_PROFILE_URL must not be at GitHub, since the address would tell the shop who you are")
 		}
 	}
-	zone := or(getenv("TZ"), defaultZone)
+	zone := or(get("TZ"), defaultZone)
 	if c.Location, err = time.LoadLocation(zone); err != nil {
 		wrong("TZ must be a time zone such as %s, not %q", defaultZone, zone)
 	}

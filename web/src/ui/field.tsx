@@ -109,6 +109,7 @@ export function Stepper({
 }) {
   const [draft, setDraft] = useState<string | null>(null)
   const writable = useConnection() === 'ok'
+  const current = draft ? Number(draft) : value
   const commit = (next: number) => {
     setDraft(null)
     const fitting = Math.min(999, Math.max(1, Math.round(next)))
@@ -136,8 +137,8 @@ export function Stepper({
         onBlur={() => draft !== null && commit(draft === '' ? value : Number(draft))}
         onKeyDown={(event) => {
           if (event.key === 'Enter') event.currentTarget.blur()
-          if (event.key === 'ArrowUp') commit(value + 1)
-          if (event.key === 'ArrowDown') commit(value - 1)
+          if (event.key === 'ArrowUp') commit(current + 1)
+          if (event.key === 'ArrowDown') commit(current - 1)
         }}
       />
       <button

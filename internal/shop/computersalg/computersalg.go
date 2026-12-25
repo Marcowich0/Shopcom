@@ -9,19 +9,20 @@
 //
 // The microdata and the line "Total inkl. fragt" give the cheapest way to get the
 // product, which is a parcel locker. The page also lists every choice with its fee;
-// Product.Shipping is the cheapest that comes to the door. An IronWolf drive, for
-// example, is free to a locker and 9 kr. to the door. The fees differ between products
-// and the shop publishes no general rule ("Vi har individuelle fragtpriser på vores
-// varer"), so there is no DefaultShipping.
+// Product.Shipping is the cheapest that comes to the door, and nil if none is known to.
+// An IronWolf drive, for example, is free to a locker and 9 kr. to the door. The fees
+// differ between products and the shop publishes no general rule ("Vi har individuelle
+// fragtpriser på vores varer"), so there is no DefaultShipping.
 //
 // # Barcodes
 //
 // A product can be known under several barcodes, which the page lists. The first one is
-// sometimes the shop's own, starting with 2. A search for one of the others returns the
-// product with that one.
+// sometimes the shop's own, starting with 2. Product.EAN is the first real one, but a
+// search for one of the others returns the product with that one.
 package computersalg
 
 import (
+	"cmp"
 	"context"
 	"net/url"
 	"regexp"
@@ -102,14 +103,8 @@ func (c *Connector) read(ctx context.Context, u *url.URL) (shop.Product, []strin
 		p.URL = site + res.URL.EscapedPath()
 	}
 	codes := barcodes(page)
-	if p.EAN == "" && len(codes) > 0 {
-		p.EAN = codes[0]
-	}
-	if fee := homeDelivery(page); fee != nil {
-		p.Shipping = fee
-	} else if fee := cheapest(page, p.Price); fee != nil {
-		p.Shipping = fee
-	}
+	p.EAN = best(p.EAN, codes)
+	p.Shipping = homeDelivery(page) // what the microdata says is for a parcel locker
 	if d := delivery(page); d != "" {
 		p.Delivery = d
 	}
@@ -132,9 +127,20 @@ func barcodes(page *extract.Page) []string {
 	return out
 }
 
+// best returns the barcode to know the product by: the main one if it is real, else the
+// first real one. Without any it is the main one, or the first.
+func best(main string, codes []string) string {
+	all := append([]string{main}, codes...)
+	for _, code := range all {
+		if _, ok := match.Barcode(code); ok {
+			return code
+		}
+	}
+	return cmp.Or(all...)
+}
+
 var (
 	toTheDoor = regexp.MustCompile(`(?i)hjemmelevering|hoveddør|til døren|med omdeling|kantsten`)
-	total     = regexp.MustCompile(`Total inkl\. fragt\s+([0-9.]+(?:,[0-9]+)?)`)
 	remote    = regexp.MustCompile(`Fjernlager \(([0-9][^)]{0,30})\)`)
 )
 
@@ -156,19 +162,6 @@ func homeDelivery(page *extract.Page) *shop.Money {
 		}
 	}
 	return best
-}
-
-// cheapest returns the shipping in the total for one unit, or nil.
-func cheapest(page *extract.Page, price *shop.Money) *shop.Money {
-	m := total.FindStringSubmatch(page.Text())
-	if m == nil || price == nil {
-		return nil
-	}
-	sum, err := extract.ParsePrice(m[1], price.Currency)
-	if err != nil || sum.Minor < price.Minor {
-		return nil
-	}
-	return &shop.Money{Minor: sum.Minor - price.Minor, Currency: price.Currency}
 }
 
 // delivery returns the time for products sent from a supplier, such as "3-5 hverdage",

@@ -94,14 +94,29 @@ func TestRead(t *testing.T) {
 	}
 }
 
-// Without a list of choices, the shipping is what the total has on top of the price.
-func TestReadShippingFromTheTotal(t *testing.T) {
+// The total is with delivery to a parcel locker, so without a choice that comes to the
+// door the shipping is not known. The first barcode is the shop's own, the second is real.
+func TestReadWithoutHomeDelivery(t *testing.T) {
 	p, err := store(t, new([]string)).Read(context.Background(), parse(t, supplyLink))
-	if err != nil || p.Shipping == nil || p.Shipping.Minor != 3900 {
+	if err != nil || p.Shipping != nil {
 		t.Errorf("shipping %v, %v", p.Shipping, err)
 	}
-	if p.EAN != "2030885600055" || p.Delivery != "14-21 hverdage" || p.URL != supplyLink {
+	if p.EAN != "4021087040532" || p.Delivery != "14-21 hverdage" || p.URL != supplyLink {
 		t.Errorf("got %+v", p)
+	}
+}
+
+func TestBestBarcode(t *testing.T) {
+	const own, real = "2030885600055", "4021087040532"
+	for want, codes := range map[string][]string{
+		real:            {own, own, real},
+		"0763649079409": {"0763649079409", real},
+		own:             {"", own, "2000000381237"},
+		"":              {""},
+	} {
+		if got := best(codes[0], codes[1:]); got != want {
+			t.Errorf("%q: got %q", codes, got)
+		}
 	}
 }
 
@@ -118,7 +133,7 @@ func TestReadFailures(t *testing.T) {
 	}
 }
 
-// The barcode on the page is the shop's own, so the part number decides. The sibling
+// The query has no barcode, so the part number decides. The sibling
 // UHP-350R-24 and the lamp are not read.
 func TestSearchByPartNumber(t *testing.T) {
 	var asked []string

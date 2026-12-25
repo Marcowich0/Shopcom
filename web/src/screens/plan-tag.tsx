@@ -8,19 +8,30 @@ import { groupNames, savingOf } from './plan-text.ts'
 
 /** The plan in short, beside the list. Yellow is kept for this one thing: what it costs, and what is saved. */
 export function PlanTag() {
-  const { data, error } = useData<Plan>('/plan')
+  const { data, error, outdated } = useData<Plan>('/plan')
   if (!data) return error ? null : <PlanTagSkeleton />
   const [main, ...others] = data.groups.filter((group) => group.orders.length > 0)
   if (!main) return null
   const saving = savingOf(main)
+  const items = main.orders.reduce((sum, order) => sum + order.lines.length, 0)
+  const leftOut = data.groups.reduce((sum, group) => sum + group.unavailable.length, 0)
+  const updating = outdated && !error
   return (
-    <Link to="/plan" className="tag plan-tag">
+    <Link to="/plan" className="tag plan-tag" data-outdated={updating || undefined}>
       <span className="tag-label">
-        {main.group === 'compare' ? 'Cheapest way to buy it all' : groupNames[main.group]}
+        {main.group === 'compare'
+          ? `Cheapest way to buy ${count(items, 'item')}`
+          : `${groupNames[main.group]}, ${count(items, 'item')}`}
       </span>
-      <Price dkk={main.totalDkk} className="tag-total" />
-      <span className="tag-text">{ordersText(main)}</span>
-      {saving > 0 && <strong className="tag-saving">You save {formatDkkShort(saving)}</strong>}
+      <span className="tag-sum">
+        <Price dkk={main.totalDkk} className="tag-total" />
+        {updating && <span className="tag-updating">Updating…</span>}
+      </span>
+      <span className="tag-facts">
+        <span className="tag-text">{ordersText(main)}</span>
+        {saving > 0 && <strong className="tag-saving">You save {formatDkkShort(saving)}</strong>}
+      </span>
+      {leftOut > 0 && <span className="tag-left-out">{count(leftOut, 'more item')} can't be ordered yet</span>}
       {others.map((group) => (
         <span className="tag-row" key={group.group}>
           <span>{groupNames[group.group]}</span>
@@ -28,14 +39,15 @@ export function PlanTag() {
         </span>
       ))}
       <span className="tag-go">
-        See the buying plan <Icon name="next" size={18} />
+        <span>See the buying plan</span> <Icon name="next" size={18} />
       </span>
     </Link>
   )
 }
 
 function ordersText({ orders, shippingDkk }: PlanGroup): string {
-  const shipping = shippingDkk > 0 ? `with ${formatDkkShort(shippingDkk)} shipping` : 'with free shipping'
+  const about = orders.some((order) => order.shippingEstimate) ? 'about ' : ''
+  const shipping = shippingDkk > 0 ? `with ${about}${formatDkkShort(shippingDkk)} shipping` : 'with free shipping'
   return `${count(orders.length, 'order')}, ${shipping}`
 }
 

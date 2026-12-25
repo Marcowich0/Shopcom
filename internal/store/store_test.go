@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -106,9 +107,10 @@ func TestOfferKeepsEveryField(t *testing.T) {
 	want := Offer{
 		ShopID: "a", ShopName: "Shop A", URL: "https://a.example/1", Link: "https://a.example/1?x=1", Name: "Thing", Brand: "Brand",
 		EAN: "0619659173104", MPN: "M-1", Variant: "Red", VariantID: "r", State: Accepted, Source: FromLink, MatchReason: "why",
-		Price: &shop.Money{Minor: 1999, Currency: "EUR"}, VATIncluded: true, PriceAt: day, PriceDeclined: true, ManualPrice: &manual,
+		Price: &shop.Money{Minor: 2100, Currency: "EUR"}, VATIncluded: true, VATConverted: true, Listed: &shop.Money{Minor: 1999, Currency: "EUR"},
+		QuantityPrices: []shop.QuantityPrice{{From: 4, Price: shop.Money{Minor: 1900, Currency: "EUR"}}}, PriceAt: day, PriceDeclined: true, ManualPrice: &manual,
 		ManualAt: day.Add(time.Hour), Stock: shop.StockIn, ManualStock: true, Delivery: "1-2 days",
-		Shipping: &shop.Money{Minor: 0, Currency: "DKK"}, ManualShipping: &shipping, CheckedAt: day.Add(2 * time.Hour),
+		Shipping: &shop.Money{Minor: 0, Currency: "DKK"}, ShippingUncertain: true, NoShippingRule: true, ManualShipping: &shipping, CheckedAt: day.Add(2 * time.Hour),
 		Error: "no", ErrorCode: "blocked", CreatedAt: day,
 	}
 	update(t, s, func(tx *Tx) error {
@@ -137,23 +139,49 @@ func TestOfferKeepsEveryField(t *testing.T) {
 	}
 	compare()
 	want.Price, want.Shipping, want.ManualPrice, want.ManualAt, want.ManualShipping = nil, nil, nil, time.Time{}, nil
-	want.VATIncluded, want.State, want.ImageID = false, Rejected, 0
+	want.VATIncluded, want.VATConverted, want.Listed, want.QuantityPrices = false, false, nil, nil
+	want.ShippingUncertain, want.NoShippingRule, want.State, want.ImageID = false, false, Rejected, 0
 	update(t, s, func(tx *Tx) error { return tx.UpdateOffer(want) })
 	compare()
 }
 
-func show(o Offer) string {
-	price, currency := amount(o.Price)
-	shipping, shipCurrency := amount(o.Shipping)
-	deref := func(p *int64) any {
-		if p == nil {
-			return nil
-		}
-		return *p
+func show(v any) string {
+	b, err := json.MarshalIndent(v, "", " ") // which follows pointers
+	return fmt.Sprint(string(b), err)
+}
+
+func TestItemAndVariantsKeepEveryField(t *testing.T) {
+	s := open(t, t.TempDir())
+	want := newItem("Filament")
+	want.Variant, want.Brand, want.EAN, want.MPN, want.Notes = "Black", "Brand", "0619659173104", "M-1", "for the frame"
+	want.NeedsChoice, want.BrandOffer, want.EANOffer, want.MPNOffer = true, 1, 2, 3
+	eur := func(minor int64) *shop.Money { return &shop.Money{Minor: minor, Currency: "EUR"} }
+	variants := []Variant{
+		{ID: "1", Name: "Black", URL: "https://a.example/1?id=1", OfferID: 4, ReadAt: day, Price: eur(2100), VATIncluded: true, VATConverted: true,
+			Listed: eur(1999), QuantityPrices: []shop.QuantityPrice{{From: 4, Price: *eur(1900)}}, Stock: shop.StockIn, EAN: "1", MPN: "2"},
+		{ID: "2", Name: "White", OfferID: 4, ReadAt: day, Stock: shop.StockUnknown},
 	}
-	s := []any{deref(price), currency, deref(shipping), shipCurrency, deref(o.ManualPrice), deref(o.ManualShipping)}
-	o.Price, o.Shipping, o.ManualPrice, o.ManualShipping = nil, nil, nil, nil
-	return fmt.Sprintf("%+v %v", o, s)
+	update(t, s, func(tx *Tx) (err error) {
+		if want.ID, err = tx.InsertItem(want); err != nil {
+			return err
+		}
+		if err = tx.SetVariants(want.ID, variants); err != nil {
+			return err
+		}
+		// Changing nothing keeps everything too.
+		return tx.UpdateItem(want)
+	})
+	view(t, s, func(tx *Tx) error {
+		got, err := tx.ActiveItem(want.ID)
+		if a, b := show(got), show(want); a != b {
+			t.Errorf("got  %s\nwant %s", a, b)
+		}
+		list, err2 := tx.Variants(want.ID)
+		if a, b := show(list), show(variants); a != b {
+			t.Errorf("got  %s\nwant %s", a, b)
+		}
+		return errors.Join(err, err2)
+	})
 }
 
 func TestUpdateIsAllOrNothing(t *testing.T) {
@@ -221,7 +249,7 @@ func TestPurchaseAndUndoAfterRestart(t *testing.T) {
 			return err
 		}
 		purchase, err = tx.AddPurchase(Purchase{ShopID: "a", ShopName: "A", At: day, Shipping: 4500,
-			Lines: []PurchaseLine{{ItemID: item, OfferID: 7, Name: "Drive", Quantity: 3, UnitPrice: 100}}})
+			Lines: []PurchaseLine{{ItemID: item, OfferID: 7, Name: "Drive", Variant: "8 TB", Quantity: 3, UnitPrice: 100}}})
 		return err
 	})
 	err := s.Update(t.Context(), func(tx *Tx) error {
@@ -236,7 +264,7 @@ func TestPurchaseAndUndoAfterRestart(t *testing.T) {
 	s = open(t, dir)
 	view(t, s, func(tx *Tx) error {
 		ps, err := tx.Purchases()
-		if len(ps) != 1 || len(ps[0].Lines) != 1 || ps[0].Lines[0].UnitPrice != 100 {
+		if len(ps) != 1 || len(ps[0].Lines) != 1 || ps[0].Lines[0].UnitPrice != 100 || ps[0].Lines[0].Variant != "8 TB" {
 			t.Errorf("history: %+v", ps)
 		}
 		return err
@@ -349,7 +377,7 @@ func TestDeletingAnItemTakesEverythingWithIt(t *testing.T) {
 			return err
 		}
 		return errors.Join(
-			tx.SetAnswer(o, false), tx.QueueSearch(i.ID, "a"), tx.SetVariants(i.ID, []Variant{{ID: "x", Name: "X"}, {ID: "x", Name: "X again"}}),
+			tx.SetAnswer(o, false), tx.QueueSearch(i.ID, "a"), tx.SetVariants(i.ID, []Variant{{ID: "x", Name: "X", ReadAt: day}, {ID: "x", Name: "X again", ReadAt: day}}),
 			tx.AddPricePoint(PricePoint{ItemID: i.ID, OfferID: o.ID, At: day, Price: shop.Money{Minor: 1, Currency: "DKK"}, DKK: 1}),
 			tx.DeleteUnusedImages(), // still in use
 			tx.DeleteItem(i.ID), tx.DeleteUnusedImages(),

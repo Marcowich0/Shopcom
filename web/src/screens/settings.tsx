@@ -26,7 +26,12 @@ export function SettingsScreen() {
         <>
           <Block
             title="Shops"
-            text="Shopcom counts shipping by these rules. Change one if the shop has changed its price."
+            text={
+              <>
+                Shopcom counts shipping by these rules. Change one if the shop has changed its price. Without a rule, it
+                uses what the product's page says, or else 50&nbsp;kr. an order.
+              </>
+            }
           >
             <ul className="sheet">
               {data.shops.map((shop) => (
@@ -98,7 +103,7 @@ function whatItCan(shop: Shop): string {
 }
 
 function ruleText(shop: Shop): ReactNode {
-  if (shop.shippingFeeDkk === null) return <span className="shop-can">No shipping rule</span>
+  if (shop.shippingFeeDkk === null) return <span className="shop-can">No rule: from the page, or else 50&nbsp;kr.</span>
   return (
     <>
       {shop.shippingFeeDkk === 0 ? 'Free shipping' : `${formatDkkShort(shop.shippingFeeDkk)} shipping`}
@@ -181,7 +186,7 @@ function PricesBlock({ ratesDate }: { ratesDate: string | null }) {
                 ? `Checking now, ${refresh.done} of ${refresh.total}`
                 : refresh?.lastAt
                   ? capital(formatWhen(refresh.lastAt))
-                  : 'Not yet'}
+                  : 'When each was added'}
             </span>
           </dd>
         </div>

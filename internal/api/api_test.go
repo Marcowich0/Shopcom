@@ -389,7 +389,12 @@ func TestWholeStory(t *testing.T) {
 	if order["totalDkk"] != 48900.0 || order["shippingSource"] != "rule" || order["freeShippingRemainingDkk"] != 55000.0 {
 		t.Errorf("order: %v", order)
 	}
-	bought := must(201, "POST", "/api/purchases", map[string]any{"shopId": order["shopId"], "group": "compare", "lines": []any{map[string]any{"itemId": 1, "offerId": 1}}})
+	buy := func(unit int) map[string]any {
+		line := map[string]any{"itemId": 1, "offerId": 1, "quantity": 3, "unitDkk": unit}
+		return map[string]any{"shopId": order["shopId"], "group": "compare", "shippingDkk": 3900, "lines": []any{line}}
+	}
+	must(409, "POST", "/api/purchases", buy(14000)) // not the price on the list
+	bought := must(201, "POST", "/api/purchases", buy(15000))
 	if bought["purchase"].(map[string]any)["totalDkk"] != 48900.0 {
 		t.Errorf("bought: %v", bought)
 	}

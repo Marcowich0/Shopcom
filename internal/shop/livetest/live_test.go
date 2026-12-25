@@ -102,8 +102,9 @@ func TestMeanWellByPartNumber(t *testing.T) {
 	if same == nil || reason != "Same brand and part number" {
 		t.Fatalf("not found by part number at CS Megastore: %q", reason)
 	}
-	if _, ok := match.Barcode(same.EAN); ok {
-		t.Errorf("the shop now has a real barcode, %s", same.EAN)
+	// The page lists the shop's own barcode first and the real one after it.
+	if _, ok := match.Barcode(same.EAN); !ok {
+		t.Errorf("%s is not a real barcode", same.EAN)
 	}
 	if same, _ := find(t, proshop.New(client), q); same != nil {
 		t.Logf("Proshop now has it too")

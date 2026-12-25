@@ -230,6 +230,9 @@ func (x *index) search(q shop.Query) []lookup.Candidate {
 			break // those with the part number come first
 		}
 		c := lookup.Candidate{ID: productPath.FindStringSubmatch(h.path)[1], URL: site + h.path, Name: readable(nameIn(h.path))}
+		if h.number {
+			c.MPN = q.MPN
+		}
 		branded := hasBrand(h.path, q.Brand)
 		if !h.number && (q.Brand != "" && !branded ||
 			match.Compare(like, shop.Product{Name: c.Name}).Verdict == match.Different) {
@@ -245,12 +248,14 @@ func (x *index) search(q shop.Query) []lookup.Candidate {
 }
 
 // hasBrand reports whether a link names the brand, which nearly all of them do. The
-// brand can be up to three words.
+// brand can be up to three words, and links are written without accents: "Kärcher" is
+// "karcher".
 func hasBrand(path, brand string) bool {
+	plain := readable(slug(brand))
 	all := strings.Split(nameIn(path), "-")
 	for i := range all {
 		for n := 1; n <= 3 && i+n <= len(all); n++ {
-			if match.SameBrand(strings.Join(all[i:i+n], " "), brand) {
+			if name := strings.Join(all[i:i+n], " "); match.SameBrand(name, brand) || match.SameBrand(name, plain) {
 				return true
 			}
 		}

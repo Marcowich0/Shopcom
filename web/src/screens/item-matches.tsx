@@ -1,7 +1,7 @@
 import { changeOffer } from '../api/actions.ts'
 import type { Item, Offer } from '../api/types.ts'
 import { formatDkk, keepUnits } from '../lib/format.ts'
-import { ProductImage, ShopLink } from '../ui/bits.tsx'
+import { ProductImage, ShopLink, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
@@ -32,8 +32,14 @@ export function Matches({ item }: { item: Item }) {
         {suggested.map((offer) => (
           <li className="sheet match" key={offer.id}>
             <div className="match-table">
-              <Side title="On your list" name={item.name} imageUrl={item.imageUrl} />
-              <Side title={`At ${offer.shopName}`} name={offer.name} imageUrl={offer.imageUrl} url={offer.url} />
+              <Side title="On your list" name={item.name} variant={item.variant} imageUrl={item.imageUrl} />
+              <Side
+                title={`At ${offer.shopName}`}
+                name={offer.name}
+                variant={offer.variant}
+                imageUrl={offer.imageUrl}
+                url={offer.url}
+              />
             </div>
             <dl className="match-codes">
               <Code label="Barcode" mine={item.ean} theirs={offer.ean} />
@@ -64,12 +70,27 @@ export function Matches({ item }: { item: Item }) {
   )
 }
 
-function Side({ title, name, imageUrl, url }: { title: string; name: string; imageUrl: string | null; url?: string }) {
+function Side({
+  title,
+  name,
+  variant,
+  imageUrl,
+  url,
+}: {
+  title: string
+  name: string
+  variant: string | null
+  imageUrl: string | null
+  url?: string
+}) {
   return (
     <div className="match-side">
       <h3>{title}</h3>
       <ProductImage src={imageUrl} size="large" />
-      <p>{keepUnits(name)}</p>
+      <div>
+        <p>{keepUnits(name)}</p>
+        <Variant of={variant} />
+      </div>
       {url && <ShopLink href={url}>See its page</ShopLink>}
     </div>
   )

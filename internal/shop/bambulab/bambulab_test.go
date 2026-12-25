@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"slices"
 	"testing"
 
 	"github.com/Marcowich0/Shopcom/internal/fetch/fetchtest"
@@ -26,7 +27,22 @@ const plaBasic = `<!doctype html><title>PLA Basic | Bambu Lab EU Store</title>
      "name": "PLA Basic - Jade White (10100) / Filament with spool / 1kg",
      "offers": {"@type": "Offer", "url": "https://eu.store.bambulab.com/products/pla-basic-filament?id=43992829919451",
       "priceCurrency": "EUR", "price": 19.99, "itemCondition": "https://schema.org/NewCondition", "availability": "https://schema.org/OutOfStock"}}
-  ]}</script>`
+  ]}</script>
+<body><ul><li>Free Shipping over €55 (most EU countries)</li><li>Free shipping excluding printers, AMS and Smoke Purifier.</li></ul>
+<script>(self.__next_f=self.__next_f||[]).push([0])</script>
+<script>self.__next_f.push([1,"0:{\"P\":null}\n118:T8,1:\u003cb\u003e\nx\n121:{\"gradientDiscountPrice\":12.7425,\"thresholdValue\":4}\n122:{\"gradientDiscountPrice\":11.0435,\"threshold"])</script>
+<script>self.__next_f.push([1,"Value\":6}\n120:[\"$121\",\"$122\"]\n119:{\"id\":\"42911327846619\",\"price\":16.99,\"gradientDiscountSkus\":\"$120\"}\n"])</script>
+<script>self.__next_f.push([1,"17f:[\"$\",\"div\",null,{\"skus\":[{\"id\":\"43992829919451\",\"price\":19.99,\"gradientDiscountSkus\":[{\"gradientDiscountPrice\":14.9925,\"thresholdValue\":4},{\"gradientDiscountPrice\":19.99,\"thresholdValue\":5},{\"gradientDiscountPrice\":10.5947,\"thresholdValue\":14}]}]}]\n"])</script></body>`
+
+// printer is not in the shipping rule, so its page does not name the limit.
+const printer = `<!doctype html><title>Bambu Lab A1 mini 3D Printer</title>
+<script type="application/ld+json">{
+  "@type": "ProductGroup", "name": "Bambu Lab A1 mini 3D Printer", "url": "https://eu.store.bambulab.com/products/a1-mini",
+  "hasVariant": [{"@type": "Product", "sku": "599117891173982224", "name": "Bambu Lab A1 mini 3D Printer - A1 mini",
+     "offers": {"@type": "Offer", "url": "https://eu.store.bambulab.com/products/a1-mini?id=599117891173982224",
+      "priceCurrency": "EUR", "price": 179, "availability": "https://schema.org/InStock"}}]}</script>
+<body><p>€55.00 off a hotend</p><p>Shipping rates vary by locations.</p>
+<script>self.__next_f.push([1,"1:{\"tip\":\"Enjoy free shipping on orders over €55 (most EU countries), excluding printers\",\"id\":\"599117891173982224\",\"gradientDiscountSkus\":null}\n"])</script></body>`
 
 const oil = `<!doctype html><title>Lubricant Oil</title>
 <script type="application/ld+json">{
@@ -35,6 +51,8 @@ const oil = `<!doctype html><title>Lubricant Oil</title>
   "hasVariant": [{"@type": "Product", "sku": "53559258480988", "name": "Lubricant Oil - All Series",
      "offers": {"@type": "Offer", "url": "https://eu.store.bambulab.com/products/lubricant-oil?id=53559258480988",
       "priceCurrency": "EUR", "price": 6.99, "availability": "https://schema.org/InStock"}}]}</script>`
+
+func euros(cents int64) shop.Money { return shop.Money{Minor: cents, Currency: "EUR"} }
 
 func read(t *testing.T, link string) (shop.Product, error) {
 	t.Helper()
@@ -45,6 +63,8 @@ func read(t *testing.T, link string) (shop.Product, error) {
 				fetchtest.Page(plaBasic).ServeHTTP(w, r)
 			case "/products/lubricant-oil":
 				fetchtest.Page(oil).ServeHTTP(w, r)
+			case "/products/a1-mini":
+				fetchtest.Page(printer).ServeHTTP(w, r)
 			case "/products/empty":
 				fetchtest.Page(`<title>Bambu Lab EU Store</title><meta property="og:title" content="Shop">`).ServeHTTP(w, r)
 			default:
@@ -80,6 +100,13 @@ func TestListOfVariants(t *testing.T) {
 			*v.Price != (shop.Money{Minor: 2100, Currency: "EUR"}) || v.Stock != shop.StockOut {
 			t.Errorf("got %+v, price %v", v, v.Price)
 		}
+		if v.Listed == nil || *v.Listed != euros(1999) || !p.VATConverted {
+			t.Errorf("listed %v, converted %v", v.Listed, p.VATConverted)
+		}
+		// The step from 5 is no cheaper than one roll.
+		if want := []shop.QuantityPrice{{From: 4, Price: euros(1575)}, {From: 14, Price: euros(1112)}}; !slices.Equal(v.QuantityPrices, want) {
+			t.Errorf("quantity prices %+v", v.QuantityPrices)
+		}
 	}
 }
 
@@ -102,6 +129,27 @@ func TestChosenVariant(t *testing.T) {
 			*p.Price != (shop.Money{Minor: 1785, Currency: "EUR"}) || !p.VATIncluded || p.Stock != shop.StockIn ||
 			p.Image != "https://store.bblcdn.eu/white.jpg" || len(p.Variants) != 0 {
 			t.Errorf("%s: got %+v, price %v", link, p, p.Price)
+		}
+	}
+}
+
+func TestQuantityPrices(t *testing.T) {
+	p, err := read(t, "https://eu.store.bambulab.com/products/pla-basic-filament?id=42911327846619")
+	if err != nil || p.Listed == nil || *p.Listed != euros(1699) || !p.VATConverted {
+		t.Errorf("got %+v, %v", p, err)
+	}
+	if want := []shop.QuantityPrice{{From: 4, Price: euros(1338)}, {From: 6, Price: euros(1160)}}; !slices.Equal(p.QuantityPrices, want) {
+		t.Errorf("got %+v", p.QuantityPrices)
+	}
+}
+
+func TestShippingRule(t *testing.T) {
+	for link, excluded := range map[string]bool{
+		"https://eu.store.bambulab.com/products/pla-basic-filament": false,
+		"https://eu.store.bambulab.com/products/a1-mini":            true,
+	} {
+		if p, err := read(t, link); err != nil || p.NoShippingRule != excluded || p.Shipping != nil {
+			t.Errorf("%s: got %+v, %v", link, p, err)
 		}
 	}
 }

@@ -139,11 +139,12 @@ func TestReadVariants(t *testing.T) {
 	}
 }
 
+// A product that is gone is not for sale, whatever was known about it.
 func TestReadUnknown(t *testing.T) {
 	calls := 0
 	c := store(t, func(call) string { calls++; return nothing })
 	p, err := c.Read(context.Background(), parseLink(t, cableLink))
-	if !errors.Is(err, shop.ErrPartial) || p.Name != "mini hdmi til hdmi kabel 2 m" || p.Price != nil || calls != 2 {
+	if !errors.Is(err, shop.ErrNotFound) || errors.Is(err, shop.ErrPartial) || p.Stock != shop.StockOut || p.Name != "mini hdmi til hdmi kabel 2 m" || p.Price != nil || calls != 2 {
 		t.Errorf("got %+v, %v after %d calls", p, err, calls)
 	}
 }

@@ -112,45 +112,57 @@ func (a *Auth) newHash(password string) (string, error) {
 	return a.o.Cost.hash(password), nil
 }
 
-// check compares password with the stored one. client is who is trying, for the limit
-// on attempts.
-func (a *Auth) check(ctx context.Context, client, password string) error {
+// check compares password with the stored one, and returns the hash that it matched.
+// client is who is trying, for the limit on attempts.
+func (a *Auth) check(ctx context.Context, client, password string) (hash string, err error) {
 	// The attempt counts before the password is checked, so that many at once cannot
 	// slip through.
 	if wait := a.attempts.begin(client, a.o.Now()); wait > 0 {
-		return &LimitedError{wait}
+		return "", &LimitedError{wait}
 	}
 	select {
 	case a.hashing <- struct{}{}:
 		defer func() { <-a.hashing }()
 	case <-ctx.Done():
-		return ctx.Err()
+		return "", ctx.Err()
 	}
-	hash, err := a.stored(ctx)
-	if err != nil {
-		return err
+	if hash, err = a.stored(ctx); err != nil {
+		return "", err
 	}
 	if len(password) > 4*maxPassword || !matches(hash, password) {
-		return ErrWrong
+		return "", ErrWrong
 	}
 	a.attempts.succeed(client)
-	return nil
+	return hash, nil
+}
+
+// unchanged returns ErrWrong if the password was replaced after check returned hash.
+func unchanged(tx *store.Tx, hash string) error {
+	now, err := tx.Setting(passwordKey)
+	if err == nil && now != hash {
+		err = ErrWrong
+	}
+	return err
 }
 
 // SignIn checks the password and returns the cookie of a new session.
 func (a *Auth) SignIn(ctx context.Context, client, password string) (*http.Cookie, error) {
-	if err := a.check(ctx, client, password); err != nil {
+	hash, err := a.check(ctx, client, password)
+	if err != nil {
 		return nil, err
 	}
 	now := a.o.Now()
 	token := rand.Text() + rand.Text() // 260 random bits
-	err := a.o.Store.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.DeleteOldSessions(now.Add(-absoluteFor), now.Add(-idleFor)); err != nil {
+	err = a.o.Store.Update(ctx, func(tx *store.Tx) error {
+		if err := errors.Join(unchanged(tx, hash), tx.DeleteOldSessions(now.Add(-absoluteFor), now.Add(-idleFor))); err != nil {
 			return err
 		}
 		return tx.AddSession(store.Session{TokenHash: hashToken(token), CreatedAt: now, SeenAt: now})
 	})
-	return a.cookie(token, absoluteFor), err
+	if err != nil {
+		return nil, err
+	}
+	return a.cookie(token, absoluteFor), nil
 }
 
 // Check returns nil if r belongs to a session, and ErrNoSession if not.
@@ -191,7 +203,8 @@ func (a *Auth) SignOut(r *http.Request) (*http.Cookie, error) {
 
 // ChangePassword replaces the password and ends every session except that of r.
 func (a *Auth) ChangePassword(r *http.Request, client, current, next string) error {
-	if err := a.check(r.Context(), client, current); err != nil {
+	old, err := a.check(r.Context(), client, current)
+	if err != nil {
 		return err
 	}
 	hash, err := a.newHash(next)
@@ -199,6 +212,9 @@ func (a *Auth) ChangePassword(r *http.Request, client, current, next string) err
 		return err
 	}
 	return a.o.Store.Update(r.Context(), func(tx *store.Tx) error {
+		if err := unchanged(tx, old); err != nil {
+			return err
+		}
 		return errors.Join(tx.SetSetting(passwordKey, hash), tx.DeleteOtherSessions(hashToken(a.token(r))))
 	})
 }

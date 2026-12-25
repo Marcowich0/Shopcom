@@ -30,6 +30,7 @@ var links = []string{
 	"/tv-og-lyd/hovedtelefoner/sony-wh-1000xm5-traadloese-stoejreducerende-hovedtelefoner-blaa/p-1000002/",
 	"/hus-og-outdoor/lyskaeder/star-trading-293-e14-basic-lampeledning-35m-hvid/p-100050/",
 	"/tv-og-lyd/kabler/senz-8k-hdmi-kabel-2-m-sort/p-1000003/",
+	"/hus-og-outdoor/rengoering-og-stoevsugning/dampvaskere/karcher-sc-4-easy-fix-damprenser/p-3448465/",
 }
 
 const cardLink = "https://www.power.dk/mobil-og-foto/mobiltilbehoer/hukommelseskort-og-kortlaesere/lexar-high-endurance-microsdxc-hukommelseskort-128-gb/p-4302396/"
@@ -120,7 +121,7 @@ func TestRead(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Price == nil || p.Price.Minor != 69900 || p.Shipping == nil || p.Shipping.Minor != 4900 || !p.VATIncluded {
+	if p.Price == nil || p.Price.Minor != 69900 || p.Shipping == nil || p.Shipping.Minor != 4900 || !p.ShippingUncertain || !p.VATIncluded {
 		t.Errorf("price %v, shipping %v", p.Price, p.Shipping)
 	}
 	got := []string{p.ShopID, p.URL, p.Name, p.Brand, p.MPN, p.EAN, string(p.Stock)}
@@ -156,7 +157,9 @@ func TestSearchStartsTheDownload(t *testing.T) {
 	}
 }
 
-func TestAnOldListIsUsedWhileANewOneIsFetched(t *testing.T) {
+// Products are missing in an old list, so searches wait for the new one. The old one is
+// used if the new one cannot be had.
+func TestAnOldListIsReplaced(t *testing.T) {
 	f, dir := &fakeSite{}, t.TempDir()
 	old := sample()
 	old.made = time.Now().Add(-maxAge - time.Hour)
@@ -165,11 +168,14 @@ func TestAnOldListIsUsedWhileANewOneIsFetched(t *testing.T) {
 	}
 	f.broken.Store(true)
 	c := connector(t, f, dir)
+	if _, err := c.Search(context.Background(), shop.Query{Name: "Lexar"}); !errors.Is(err, ErrNotReady) {
+		t.Fatalf("while the new list is fetched: %v", err)
+	}
+	c.settle()
 	for range 2 {
 		if x, err := c.current(); err != nil || x.paths != old.paths {
 			t.Fatalf("got %v", err)
 		}
-		c.settle()
 	}
 	if n := f.lists.Load(); n != 1 {
 		t.Errorf("a failed download was repeated at once: %d", n)
@@ -244,6 +250,7 @@ func TestIndexSearch(t *testing.T) {
 		{"another part number", shop.Query{Brand: "Seagate", MPN: "ST8000VN002", Name: "Seagate IronWolf 8TB ST8000VN002"}, nil},
 		{"the part number is not in the link", shop.Query{Brand: "Sony", MPN: "WH1000XM5B.CE7", Name: "Sony WH-1000XM5 - Hovedtelefoner med mikrofon - Sort"}, []string{"1000001"}},
 		{"3,5 m is 35m in a link", shop.Query{Name: "Star Trading Basic lampeledning E14 3,5 m hvid"}, []string{"100050"}},
+		{"links have no accents", shop.Query{Brand: "Kärcher", MPN: "1.512-630.0", Name: "Kärcher Damprenser SC 4 EasyFix - Damprenser"}, []string{"3448465"}},
 		{"nothing to go by", shop.Query{Brand: "Sony"}, nil},
 	} {
 		var got []string

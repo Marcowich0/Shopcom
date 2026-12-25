@@ -1,7 +1,7 @@
 import { useEffect, useSyncExternalStore } from 'react'
 import { connection, useConnection, watchConnection } from '../lib/connection.ts'
 import { type Persisted, type Snapshot, Store } from '../lib/store.ts'
-import { get, request, whenSignedOut } from './client.ts'
+import { ApiError, get, request, whenSignedOut } from './client.ts'
 
 // The cache keys are the paths of the API: `/items`, `/items/12`, `/plan` …
 
@@ -45,8 +45,11 @@ function forget() {
 
 // --- Session ---
 
-/** `unknown` is only seen before the first answer, on a device with nothing saved. */
-export type SessionState = 'unknown' | 'in' | 'out' | 'expired'
+/**
+ * `unknown` is only seen before the first answer, on a device with nothing saved, and
+ * `failed` when that answer was an error.
+ */
+export type SessionState = 'unknown' | 'failed' | 'in' | 'out' | 'expired'
 
 let session: SessionState = 'unknown'
 const sessionListeners = new Set<() => void>()
@@ -71,14 +74,21 @@ export function signedOut(reason: 'out' | 'expired') {
   otherTabs.postMessage('out')
 }
 
-async function checkSession() {
+let checkAgain: ReturnType<typeof setTimeout> | undefined
+
+export async function checkSession() {
+  clearTimeout(checkAgain)
   try {
     const { data } = await request<{ authenticated: boolean }>('GET', '/session')
     if (data.authenticated) setSession('in')
     else if (session === 'in') signedOut('expired')
     else setSession('out')
-  } catch {
-    // The connection banner says what is wrong. What was saved stays readable.
+  } catch (error) {
+    // Without a connection, the banner says so. What was saved stays readable.
+    if (error instanceof ApiError && (session === 'unknown' || session === 'failed')) {
+      setSession('failed')
+      checkAgain = setTimeout(() => void checkSession(), 8000)
+    }
   }
 }
 

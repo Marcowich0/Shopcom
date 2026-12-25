@@ -41,19 +41,33 @@ type Product struct {
 	Name  string
 	Brand string
 	Image string
-	// Price is for one unit, as listed. VATIncluded says whether Danish VAT is in
-	// it; the same goes for Shipping.
+	// Price is for one unit. VATIncluded says whether Danish VAT is in it; the same
+	// goes for QuantityPrices and Shipping.
 	Price       *Money
 	VATIncluded bool
-	Stock       Stock
+	// Listed is the price exactly as the shop shows it, when Price was made from it,
+	// and otherwise nil. VATConverted means that another country's VAT was replaced by
+	// Danish VAT, here and in Variants.
+	Listed       *Money
+	VATConverted bool
+	// QuantityPrices are the prices per unit when more than one is bought, by rising
+	// From. It is empty if there is no discount.
+	QuantityPrices []QuantityPrice
+	Stock          Stock
 	// Delivery is the shop's own wording, such as "1-2 hverdage".
 	Delivery string
 	// EAN is digits only, exactly as the shop shows it. Package match decides
 	// whether it can be trusted.
 	EAN string
 	MPN string
-	// Shipping is the home delivery fee stated on the page for one unit.
+	// Shipping is the delivery fee stated on the page for one unit.
 	Shipping *Money
+	// ShippingUncertain means that the page only states the cheapest delivery, or does
+	// not say which kind it is, so home delivery can cost more than Shipping.
+	ShippingUncertain bool
+	// NoShippingRule means that the shop's published shipping rule leaves this product
+	// out. Its shipping is not known unless Shipping says so.
+	NoShippingRule bool
 	// Variant names the chosen variant. Variants lists the choices when Marc has
 	// to pick one; Price is then nil.
 	Variant   string
@@ -67,10 +81,19 @@ type Variant struct {
 	Name  string
 	URL   string
 	Image string
-	Price *Money
-	Stock Stock
-	EAN   string
-	MPN   string
+	// Price, Listed and QuantityPrices are as in Product.
+	Price          *Money
+	Listed         *Money
+	QuantityPrices []QuantityPrice
+	Stock          Stock
+	EAN            string
+	MPN            string
+}
+
+// QuantityPrice is the price per unit when at least From are bought.
+type QuantityPrice struct {
+	From  int   `json:"from"`
+	Price Money `json:"price"`
 }
 
 // Query is what is known about a product when looking for it at another shop.
@@ -113,6 +136,8 @@ var (
 	ErrNotProduct = errors.New("no product was found on the page")
 	// ErrNeedsKey means the shop only works with an API key.
 	ErrNeedsKey = errors.New("the shop needs an API key")
+	// ErrKeyRefused means there is an API key, but the shop does not accept it.
+	ErrKeyRefused = errors.New("the shop refused the API key")
 )
 
 // Registry holds the connectors in order. The first that handles a link wins, so

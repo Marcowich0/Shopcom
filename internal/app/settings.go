@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -145,7 +146,8 @@ func (a *App) SetKey(ctx context.Context, name, value string) error {
 	_, searches := a.Internet.Shops.ByID(shopID).(shop.Searcher)
 	var refresh []store.Offer
 	err := a.Store.Update(ctx, func(tx *store.Tx) error {
-		if err := tx.SetKey(name, value); err != nil || !searches {
+		// What the shop said about the old key does not count for this one.
+		if err := errors.Join(tx.SetKey(name, value), tx.SetShopError(shopID, "", time.Time{})); err != nil || !searches {
 			return err
 		}
 		items, err := tx.ActiveItems()

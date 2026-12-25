@@ -18,7 +18,7 @@ type Purchase struct {
 type PurchaseLine struct {
 	PurchaseID      int64
 	ItemID, OfferID int64
-	Name            string
+	Name, Variant   string
 	ImageID         int64
 	URL             string
 	Quantity        int64
@@ -33,11 +33,11 @@ func scanPurchase(scan func(...any) error) (Purchase, error) {
 
 func scanPurchaseLine(scan func(...any) error) (PurchaseLine, error) {
 	var l PurchaseLine
-	err := scan(&l.PurchaseID, &l.ItemID, &l.OfferID, &l.Name, ref{&l.ImageID}, &l.URL, &l.Quantity, &l.UnitPrice)
+	err := scan(&l.PurchaseID, &l.ItemID, &l.OfferID, &l.Name, &l.Variant, ref{&l.ImageID}, &l.URL, &l.Quantity, &l.UnitPrice)
 	return l, err
 }
 
-const lineColumns = `purchase_id, item_id, offer_id, name, image_id, url, quantity, unit_price`
+const lineColumns = `purchase_id, item_id, offer_id, name, variant, image_id, url, quantity, unit_price`
 
 // AddPurchase records p and takes its items off the list. It returns ErrNotFound if
 // one of them is not on the list.
@@ -50,8 +50,8 @@ func (t *Tx) AddPurchase(p Purchase) (int64, error) {
 		if err := t.change(`UPDATE items SET status = 'purchased' WHERE id = ? AND status = 'active'`, l.ItemID); err != nil {
 			return 0, err
 		}
-		err := t.exec(`INSERT INTO purchase_lines (pos, `+lineColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			pos, id, l.ItemID, l.OfferID, l.Name, refTo(l.ImageID), l.URL, l.Quantity, l.UnitPrice)
+		err := t.exec(`INSERT INTO purchase_lines (pos, `+lineColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			pos, id, l.ItemID, l.OfferID, l.Name, l.Variant, refTo(l.ImageID), l.URL, l.Quantity, l.UnitPrice)
 		if err != nil {
 			return 0, err
 		}

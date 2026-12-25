@@ -7,10 +7,12 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/fetch/fetchtest"
+	"github.com/Marcowich0/Shopcom/internal/match"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/shop/lookup"
 )
@@ -61,7 +63,7 @@ func TestRead(t *testing.T) {
 	if p.Price == nil || *p.Price != (shop.Money{Minor: 315600, Currency: "DKK"}) || !p.VATIncluded {
 		t.Errorf("price %v, VAT %v", p.Price, p.VATIncluded)
 	}
-	if p.Shipping == nil || p.Shipping.Minor != 0 {
+	if p.Shipping == nil || p.Shipping.Minor != 0 || !p.ShippingUncertain {
 		t.Errorf("shipping %v", p.Shipping)
 	}
 	if time.Since(p.FetchedAt) > time.Minute {
@@ -72,6 +74,27 @@ func TestRead(t *testing.T) {
 		"out_of_stock", "17-18 days", "https://www.proshop.dk/Images/915x900/3132312_d1c3950af1c3.jpg"}
 	if !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q", got, want)
+	}
+}
+
+// A used product has the codes of the new one, and must not be taken for it.
+func TestReadUsed(t *testing.T) {
+	const link = "https://www.proshop.dk/Harddisk/Seagate-IronWolf-DEMO/3132312d"
+	name := `Seagate IronWolf - 8TB - Harddisk - ST8000VN002 - SATA-600 - 3.5\"`
+	for on, want := range map[string]string{
+		name:             `Used: Seagate IronWolf - 8TB - Harddisk - ST8000VN002 - SATA-600 - 3.5"`,
+		name + " *DEMO*": `Seagate IronWolf - 8TB - Harddisk - ST8000VN002 - SATA-600 - 3.5" *DEMO*`,
+	} {
+		page := strings.ReplaceAll(strings.ReplaceAll(file(t, "product.html"), driveLink, link), `"name": "`+name, `"name": "`+on)
+		c := New(fetchtest.New(t, fetchtest.Shops{"www.proshop.dk": fetchtest.Page(page)}))
+		p, err := c.Read(context.Background(), parse(t, link))
+		if err != nil || p.Name != want || p.URL != link {
+			t.Errorf("got %q at %s, %v", p.Name, p.URL, err)
+		}
+		wanted := shop.Query{EAN: "0763649079409", Brand: "Seagate", MPN: "ST8000VN002", Name: "Seagate IronWolf 8TB"}
+		if r := match.Compare(wanted, p); r.Verdict == match.Same {
+			t.Errorf("%s: %s", p.Name, r.Reason)
+		}
 	}
 }
 

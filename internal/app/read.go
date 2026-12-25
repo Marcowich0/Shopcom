@@ -78,9 +78,7 @@ func (p pricer) clean(in shop.Product) shop.Product {
 	in.URL = webAddress(in.URL)
 	in.Stock = cleanStock(in.Stock)
 	// No shop gives things away; a price of zero means there is none.
-	if !believable(in.Price) || in.Price.Minor == 0 || p.tooHigh(*in.Price, in.VATIncluded) {
-		in.Price = nil
-	}
+	in.Price, in.Listed, in.QuantityPrices = p.cleanPrice(in.Price, in.Listed, in.QuantityPrices, in.VATIncluded)
 	if !believable(in.Shipping) || p.tooHigh(*in.Shipping, in.VATIncluded) {
 		in.Shipping = nil
 	}
@@ -91,15 +89,33 @@ func (p pricer) clean(in shop.Product) shop.Product {
 		v.EAN = digits(v.EAN)
 		v.Image, v.URL = webAddress(v.Image), webAddress(v.URL)
 		v.Stock = cleanStock(v.Stock)
-		if !believable(v.Price) || v.Price.Minor == 0 || p.tooHigh(*v.Price, in.VATIncluded) {
-			v.Price = nil
-		}
+		v.Price, v.Listed, v.QuantityPrices = p.cleanPrice(v.Price, v.Listed, v.QuantityPrices, in.VATIncluded)
 		if v.ID != "" && v.Name != "" {
 			variants = append(variants, v)
 		}
 	}
 	in.Variants = variants
 	return in
+}
+
+// cleanPrice drops a price that cannot be one, with what belongs to it, and quantity
+// prices that are not discounts.
+func (p pricer) cleanPrice(price, listed *shop.Money, quantity []shop.QuantityPrice, vat bool) (*shop.Money, *shop.Money, []shop.QuantityPrice) {
+	if !believable(price) || price.Minor == 0 || p.tooHigh(*price, vat) {
+		return nil, nil, nil
+	}
+	if !believable(listed) {
+		listed = nil
+	}
+	var kept []shop.QuantityPrice
+	from, lowest := 1, price.Minor
+	for _, q := range quantity {
+		if q.From > from && q.From <= maxQuantity && q.Price.Currency == price.Currency && q.Price.Minor > 0 && q.Price.Minor < lowest {
+			kept = append(kept, q)
+			from, lowest = q.From, q.Price.Minor
+		}
+	}
+	return price, listed, kept
 }
 
 func cleanStock(s shop.Stock) shop.Stock {
@@ -166,7 +182,7 @@ func (a *App) read(ctx context.Context, u *url.URL, timeout time.Duration) (read
 			r.product.Name = found.Brand + " " + found.MPN
 		}
 		// That a key would help is worth telling.
-		if errors.Is(err, shop.ErrPartial) && !errors.Is(err, shop.ErrNeedsKey) {
+		if errors.Is(err, shop.ErrPartial) && !errors.Is(err, shop.ErrNeedsKey) && !errors.Is(err, shop.ErrKeyRefused) {
 			return r, nil
 		}
 	}
@@ -194,7 +210,7 @@ func noteShop(tx *store.Tx, shopID string, p *problem) error {
 	if p == nil {
 		return tx.SetShopError(shopID, "", time.Time{})
 	}
-	if p.code == CodeNotFound || p.code == CodeNotProduct || p.code == CodeNeedsKey || p.code == CodeInvalid {
+	if p.code == CodeNotFound || p.code == CodeNotProduct || p.code == CodeNeedsKey && !p.keyRefused || p.code == CodeInvalid {
 		return nil // about one page, not the shop
 	}
 	return tx.SetShopError(shopID, p.message, p.retryAt)
@@ -209,7 +225,9 @@ func apply(tx *store.Tx, o *store.Offer, p shop.Product, partial bool, now time.
 	}
 	keep(&o.Name, p.Name)
 	keep(&o.Brand, p.Brand)
-	keep(&o.EAN, p.EAN)
+	if realBarcode(p.EAN) || !realBarcode(o.EAN) {
+		keep(&o.EAN, p.EAN)
+	}
 	keep(&o.MPN, p.MPN)
 	keep(&o.Delivery, p.Delivery)
 	if p.Image != "" {
@@ -224,12 +242,16 @@ func apply(tx *store.Tx, o *store.Offer, p shop.Product, partial bool, now time.
 			o.PriceDeclined = false
 		}
 		if o.VATIncluded != p.VATIncluded {
-			o.Shipping = nil
+			o.Shipping, o.ShippingUncertain = nil, false
 		}
-		o.Price, o.VATIncluded, o.PriceAt = p.Price, p.VATIncluded, now
+		o.Price, o.Listed, o.QuantityPrices, o.PriceAt = p.Price, p.Listed, p.QuantityPrices, now
+		o.VATIncluded, o.VATConverted = p.VATIncluded, p.VATConverted
 	}
 	if p.Shipping != nil && o.VATIncluded == p.VATIncluded || p.Shipping == nil && !partial && p.Price != nil {
-		o.Shipping = p.Shipping
+		o.Shipping, o.ShippingUncertain = p.Shipping, p.ShippingUncertain
+	}
+	if !partial {
+		o.NoShippingRule = p.NoShippingRule
 	}
 	if p.Stock != shop.StockUnknown {
 		o.Stock, o.ManualStock = p.Stock, false
@@ -249,9 +271,17 @@ func (a *App) newOffer(tx *store.Tx, itemID int64, r reading, link string, now t
 	return o, apply(tx, &o, r.product, r.partial, now)
 }
 
-// query is what is known about i when looking for it elsewhere.
+// query is what is known about i when looking for it elsewhere. Its variant is a part of
+// the name: a part number can stand for every colour.
 func query(i store.Item) shop.Query {
-	return shop.Query{EAN: i.EAN, Brand: i.Brand, MPN: i.MPN, Name: i.Name}
+	return shop.Query{EAN: i.EAN, Brand: i.Brand, MPN: i.MPN, Name: fullName(i.Name, i.Variant)}
+}
+
+func fullName(name, variant string) string {
+	if strings.Contains(strings.ToLower(name), strings.ToLower(variant)) {
+		return name
+	}
+	return name + " " + variant
 }
 
 // asProduct is o as package match wants it.
@@ -273,7 +303,10 @@ func learn(i *store.Item, o store.Offer) bool {
 		i.EAN, i.EANOffer, learned = o.EAN, o.ID, true
 	}
 	if i.MPN == "" && match.SameMPN(o.MPN, o.MPN) && (i.Brand == "" && o.Brand != "" || match.SameBrand(i.Brand, o.Brand)) {
-		i.Brand, i.MPN, i.MPNOffer, learned = o.Brand, o.MPN, o.ID, true
+		if i.Brand == "" {
+			i.Brand, i.BrandOffer = o.Brand, o.ID
+		}
+		i.MPN, i.MPNOffer, learned = o.MPN, o.ID, true
 	}
 	if i.ImageID == 0 {
 		i.ImageID = o.ImageID
@@ -281,13 +314,95 @@ func learn(i *store.Item, o store.Offer) bool {
 	return learned
 }
 
-// unlearn drops the codes that came from an offer that turned out to be another
-// product.
-func unlearn(i *store.Item, offerID int64) {
-	if i.EANOffer == offerID {
-		i.EAN, i.EANOffer = "", 0
+// learnedFrom reports whether i has something from an offer.
+func learnedFrom(i store.Item, offerID int64) bool {
+	return i.BrandOffer == offerID || i.EANOffer == offerID || i.MPNOffer == offerID
+}
+
+// unlearn drops everything that i learned from offers. If one of them was another
+// product, the others may only have been accepted because of it. What still holds is
+// learned again from the offers that remain.
+func unlearn(i *store.Item) {
+	if i.EANOffer != 0 {
+		i.EAN = ""
 	}
-	if i.MPNOffer == offerID {
-		i.MPN, i.MPNOffer = "", 0
+	if i.MPNOffer != 0 {
+		i.MPN = ""
 	}
+	// A brand is learned with a part number. If Marc typed another number, he saw the
+	// brand and left it.
+	if i.BrandOffer != 0 && i.MPN == "" {
+		i.Brand = ""
+	}
+	i.BrandOffer, i.EANOffer, i.MPNOffer = 0, 0, 0
+}
+
+// otherProduct reports whether the page of o, which has been read before, now shows
+// something else than it did: a shop can use a link again, or fall back to another
+// variant.
+func otherProduct(o store.Offer, p shop.Product) bool {
+	if o.PriceAt.IsZero() || len(p.Variants) > 0 {
+		return false
+	}
+	if o.Variant != "" && !sameText(o.Variant, p.Variant) {
+		// Some pages have only the name left, which then says which variant it is.
+		return p.Variant != "" || !strings.Contains(plain(p.Name), plain(o.Variant)) && !sameCode(o, p)
+	}
+	if sameText(o.Name, p.Name) && !(realBarcode(o.EAN) && realBarcode(p.EAN)) {
+		return false // the shop corrected something else
+	}
+	was := shop.Query{EAN: o.EAN, Brand: o.Brand, MPN: o.MPN, Name: fullName(o.Name, o.Variant)}
+	return match.Compare(was, p).Verdict == match.Different
+}
+
+func sameCode(o store.Offer, p shop.Product) bool {
+	a, ok := match.Barcode(o.EAN)
+	b, _ := match.Barcode(p.EAN)
+	return ok && a == b || match.SameMPN(o.MPN, p.MPN)
+}
+
+func sameText(a, b string) bool { return plain(a) == plain(b) }
+
+// plain keeps only the letters and digits of s.
+func plain(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return -1
+	}, s)
+}
+
+// renew writes what the page of o shows now into o. If that is another product, an offer
+// that Marc chose himself keeps what it had, and counts as out of stock until he has
+// looked. One that Shopcom found is of no use then: gone is true and o is not changed.
+func renew(tx *store.Tx, o *store.Offer, p shop.Product, partial bool, now time.Time) (gone bool, err error) {
+	if partial || !otherProduct(*o, p) {
+		o.CheckedAt, o.Error, o.ErrorCode = now, "", ""
+		return false, apply(tx, o, p, partial, now)
+	}
+	if open, err := openQuestion(tx, *o); err != nil || open {
+		return open, err
+	}
+	o.CheckedAt, o.Stock, o.ManualStock, o.ErrorCode = now, shop.StockOut, false, CodeNotProduct
+	o.Error = "The page now shows another product: " + fullName(p.Name, p.Variant) + ". If it is the right one, add its link again."
+	return false, nil
+}
+
+// fail notes on o why its page could not be read. What was seen before stays.
+func fail(o *store.Offer, p *problem) {
+	o.Error, o.ErrorCode = p.message, p.code
+	if p.code == CodeNotFound {
+		o.Stock, o.ManualStock = shop.StockOut, false // a page that is gone sells nothing
+	}
+}
+
+// openQuestion reports whether Shopcom found o itself and Marc has not said whether it
+// is the right product.
+func openQuestion(tx *store.Tx, o store.Offer) (bool, error) {
+	if o.Source != store.FromSearch {
+		return false, nil
+	}
+	_, answered, err := tx.Answer(o)
+	return !answered, err
 }

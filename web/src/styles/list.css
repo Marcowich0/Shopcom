@@ -19,6 +19,7 @@
 
 .add-bar {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   margin-bottom: var(--s4);
 }
 
@@ -122,9 +123,13 @@
 .plan-tag {
   align-self: start;
   gap: 2px;
-  margin-bottom: var(--s6);
-  padding: var(--s4);
+  margin-bottom: var(--s5);
+  padding: var(--s3) var(--s4);
   text-decoration: none;
+}
+
+.plan-tag > .tag-label {
+  padding-right: var(--s8);
 }
 
 .tag-label {
@@ -133,6 +138,7 @@
 }
 
 .tag-saving {
+  font-size: var(--text-l);
   font-weight: var(--bold);
 }
 
@@ -144,12 +150,58 @@
   border-top: 1px solid var(--tag-line);
 }
 
+.tag-facts {
+  display: grid;
+  gap: 2px;
+}
+
 .tag-go {
   display: flex;
   align-items: center;
   gap: 2px;
   margin-top: var(--s3);
   font-weight: var(--bold);
+}
+
+/* Phone: the list is what the page is for, so the tag says the least and the whole of it is the button. */
+@media (max-width: 63.99rem) {
+  .plan-tag {
+    position: relative;
+    font-size: var(--text-s);
+  }
+
+  .plan-tag .tag-total {
+    font-size: 2rem;
+  }
+
+  .tag-facts {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 var(--s2);
+  }
+
+  .tag-saving {
+    font-size: inherit;
+  }
+
+  .tag-go {
+    position: absolute;
+    right: var(--s4);
+    bottom: var(--s4);
+    margin: 0;
+  }
+
+  .tag-go > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .tag-row {
+    margin-right: var(--s8);
+  }
 }
 
 .plan-tag:hover .tag-go {
@@ -173,14 +225,47 @@
   color: var(--ink-2);
 }
 
+/* A part of the list, found by typing. */
+
+.list-find {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s1) var(--s3);
+  margin-bottom: var(--s5);
+}
+
+.list-find p {
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.list-find p:empty {
+  margin-left: calc(-1 * var(--s3));
+}
+
+.list-none {
+  display: grid;
+  justify-items: start;
+  gap: var(--s3);
+  margin-bottom: var(--s8);
+  overflow-wrap: anywhere;
+}
+
+/*
+ * Phone: picture, what it is, and two buttons above each other. A name, a variant, a price
+ * and something to do fit in about 100 px.
+ */
 .item-row {
   display: grid;
   grid-template:
-    'image text' auto
-    'image price' auto
-    'actions actions' auto / 72px minmax(0, 1fr);
-  gap: 0 var(--s4);
-  padding: var(--s4) var(--s4) var(--s3);
+    'image text side' auto
+    'image price side' auto
+    'image status side' 1fr
+    'stepper stepper stepper' auto / 56px minmax(0, 1fr) 44px;
+  gap: 0 var(--s3);
+  align-items: start;
+  padding: 6px var(--s1) 6px var(--s3);
 }
 
 .item-row + .item-row {
@@ -189,10 +274,12 @@
 
 .item-image {
   grid-area: image;
+  padding: 6px 0;
 }
 
 .item-text {
   grid-area: text;
+  padding-top: var(--s1);
 }
 
 .item-name {
@@ -203,6 +290,7 @@
   overflow: hidden;
   font-weight: var(--medium);
   line-height: 1.3;
+  overflow-wrap: anywhere;
   text-decoration: none;
 }
 
@@ -218,6 +306,12 @@
 .item-total {
   font-size: var(--text-s);
   color: var(--ink-2);
+}
+
+.item-row > .item-status,
+.item-row > .item-todo {
+  grid-area: status;
+  justify-self: start;
 }
 
 .item-status[data-bad] {
@@ -239,7 +333,7 @@
 .item-todo::after {
   content: '';
   position: absolute;
-  inset: -6px -12px -14px;
+  inset: -8px -12px -12px;
 }
 
 .item-todo:hover {
@@ -253,7 +347,6 @@
   flex-wrap: wrap;
   align-items: baseline;
   gap: 0 var(--s2);
-  margin-top: var(--s1);
 }
 
 .item-price .price {
@@ -262,43 +355,130 @@
   letter-spacing: -0.01em;
 }
 
-.item-actions {
-  grid-area: actions;
+.item-count {
+  grid-area: side;
+  /* Room for the other button below it. */
+  margin-bottom: 44px;
   display: flex;
   align-items: center;
-  gap: var(--s2);
-  margin-top: var(--s2);
+  justify-content: center;
+  gap: 3px;
+  height: 44px;
+  border-radius: var(--radius-control);
+  font-weight: var(--medium);
 }
 
-.item-actions .button {
+.item-count .icon {
+  color: var(--ink-3);
+  transition: rotate var(--quick);
+}
+
+.item-count[aria-expanded='true'] .icon {
+  rotate: 180deg;
+}
+
+.item-stepper {
+  grid-area: stepper;
+  display: none;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--s3);
+  padding: var(--s1) var(--s1) var(--s1) 0;
   color: var(--ink-2);
-  margin-left: auto;
-  margin-right: calc(-1 * var(--s3));
 }
 
-@media (min-width: 52rem) {
+.item-stepper[data-open] {
+  display: flex;
+}
+
+.item-move.button {
+  grid-area: side;
+  align-self: end;
+  color: var(--ink-2);
+}
+
+@media (max-width: 51.99rem) {
+  /* The arrow says it. The words stay for screen readers. */
+  .item-move.button {
+    position: relative;
+    width: 44px;
+    padding: 0;
+  }
+
+  .item-move > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
+
+@media (max-width: 39.99rem) {
+  .item-status[data-minor] {
+    display: none;
+  }
+}
+
+/* A small tablet has room for the stepper itself. */
+@media (min-width: 40rem) {
   .item-row {
-    grid-template: 'image text actions price' auto / 72px minmax(0, 1fr) auto 7.5rem;
+    grid-template:
+      'image text stepper move price' auto
+      'image status stepper move price' auto / 56px minmax(0, 1fr) auto auto 7.5rem;
     align-items: center;
-    gap: var(--s5);
-    padding: var(--s3) var(--s5) var(--s3) var(--s3);
+    gap: 0 var(--s4);
+    padding: var(--s3) var(--s4) var(--s3) var(--s3);
+  }
+
+  .item-image {
+    padding: 0;
+  }
+
+  .item-text {
+    align-self: end;
+    padding: 0;
+  }
+
+  /* Alone, the name stands in the middle. */
+  .item-text:not(:has(~ .item-status, ~ .item-todo)) {
+    grid-row: 1 / span 2;
+    align-self: center;
+  }
+
+  .item-move.button {
+    grid-area: move;
+    align-self: center;
+  }
+
+  .item-row > .item-status,
+  .item-row > .item-todo {
+    align-self: start;
+  }
+
+  .item-count {
+    display: none;
+  }
+
+  .item-stepper {
+    display: flex;
+    padding: 0;
+  }
+
+  .item-stepper > span {
+    display: none;
   }
 
   .item-price {
     display: block;
-    margin: 0;
     text-align: right;
   }
+}
 
-  .item-actions {
-    gap: var(--s3);
-    margin: 0;
-  }
-
-  .item-actions .button {
-    width: 9.25rem;
+@media (min-width: 52rem) {
+  .item-move.button {
     justify-content: flex-start;
-    margin: 0;
+    width: 9.25rem;
   }
 }
 
@@ -327,7 +507,7 @@
   }
 
   .add-bar {
-    grid-template-columns: 1fr auto;
+    grid-template-columns: minmax(0, 1fr) auto;
     column-gap: var(--s3);
     align-items: center;
     margin-bottom: var(--s6);

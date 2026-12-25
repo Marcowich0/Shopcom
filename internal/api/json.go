@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/app"
 	"github.com/Marcowich0/Shopcom/internal/auth"
@@ -48,6 +49,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	var known *app.Error
 	var direct *httpError
 	var limited *auth.LimitedError
+	var pending *app.PendingError
 	out := httpError{http.StatusInternalServerError, codeInternal, "Something went wrong in Shopcom. Try again."}
 	switch {
 	case errors.As(err, &known):
@@ -55,8 +57,11 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.As(err, &direct):
 		out = *direct
 	case errors.As(err, &limited):
-		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(limited.Wait.Seconds()))))
+		retryAfter(w, limited.Wait)
 		out = httpError{http.StatusTooManyRequests, codeRateLimited, "Too many attempts. Wait a little before trying again."}
+	case errors.As(err, &pending):
+		retryAfter(w, pending.Wait)
+		out = httpError{http.StatusServiceUnavailable, app.CodeUnreachable, "The picture is still being fetched from the shop."}
 	case r.Context().Err() != nil:
 		return // the browser is gone
 	default:
@@ -66,6 +71,10 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	if err := writeJSON(w, r, out.status, body); err != nil {
 		s.Log.Error("an error could not be written", "error", err)
 	}
+}
+
+func retryAfter(w http.ResponseWriter, d time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(d.Seconds()))))
 }
 
 func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) error {

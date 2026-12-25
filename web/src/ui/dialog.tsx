@@ -20,6 +20,8 @@ export function Dialog({
 }) {
   const ref = useRef<HTMLDialogElement>(null)
   const titleId = useId()
+  // Something was typed, so a stray tap beside the dialog doesn't throw it away.
+  const typed = useRef(false)
 
   useEffect(() => {
     const dialog = ref.current
@@ -52,7 +54,10 @@ export function Dialog({
         onClose()
       }}
       onMouseDown={(event) => {
-        if (event.target === ref.current) onClose()
+        if (event.target === ref.current && !typed.current) onClose()
+      }}
+      onInput={(event) => {
+        if (event.target instanceof Element && event.target.closest('form')) typed.current = true
       }}
     >
       <div className="dialog-body">

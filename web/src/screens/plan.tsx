@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { changeItem, purchase, undoPurchase } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
+import { ApiError } from '../api/client.ts'
 import type {
   ItemsResponse,
   Plan,
@@ -12,7 +13,8 @@ import type {
   PlanTip,
   PlanUnavailable,
 } from '../api/types.ts'
-import { count, formatDate, formatDkk, formatDkkShort, keepUnits, shorten } from '../lib/format.ts'
+import { count, formatDate, formatDkk, formatDkkShort, itemTitle, keepUnits } from '../lib/format.ts'
+import { keepFocus, sameInNextRow } from '../lib/focus.ts'
 import {
   Empty,
   LoadError,
@@ -25,6 +27,7 @@ import {
   Skeleton,
   StaleNote,
   StockLabel,
+  Variant,
 } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { Icon } from '../ui/icons.tsx'
@@ -32,10 +35,12 @@ import { toast, toastError } from '../ui/toast.ts'
 import { groupNames, savingOf, shippingText } from './plan-text.ts'
 
 export function PlanScreen() {
-  const { data, error, at } = useData<Plan>('/plan')
+  const { data, error, at, outdated } = useData<Plan>('/plan')
   const items = useData<ItemsResponse>('/items')
   const retry = () => void store.fetch('/plan')
   const refresh = items.data?.refresh
+  // The shop whose order was refused, because the plan on screen was not the newest.
+  const [refused, setRefused] = useState<string | null>(null)
 
   if (!data) {
     return (
@@ -48,6 +53,8 @@ export function PlanScreen() {
 
   const groups = data.groups.filter((group) => group.orders.length > 0)
   const unavailable = data.groups.flatMap((group) => group.unavailable)
+  const updating = outdated && !error
+  const variants = new Map(items.data?.items.map((item) => [item.id, item.variant]))
   return (
     <>
       <PageHead title="Buying plan">
@@ -58,6 +65,7 @@ export function PlanScreen() {
         )}
       </PageHead>
       <StaleNote error={error} at={at} retry={retry} />
+      {refused && <Refused shopName={refused} />}
       {groups.length === 0 && unavailable.length === 0 ? (
         <Empty
           title="Nothing to buy"
@@ -74,16 +82,60 @@ export function PlanScreen() {
         <>
           {groups.length === 0 && <p className="section-text">Nothing can be ordered yet. This is what is missing.</p>}
           {groups.map((group) => (
-            <GroupPlan key={group.group} group={group} alone={groups.length === 1} />
+            <GroupPlan
+              key={group.group}
+              group={group}
+              alone={groups.length === 1}
+              updating={updating}
+              // The first total says that it is not all of the list.
+              leftOut={group === groups[0] ? unavailable.length : 0}
+              variants={variants}
+              onRefused={setRefused}
+            />
           ))}
-          <Unavailable items={unavailable} />
+          <Unavailable items={unavailable} variants={variants} />
         </>
       )}
     </>
   )
 }
 
-function GroupPlan({ group, alone }: { group: PlanGroup; alone: boolean }) {
+/** Nothing was recorded. The plan below is the new one. */
+function Refused({ shopName }: { shopName: string }) {
+  const note = useRef<HTMLDivElement>(null)
+  // In braces: some browsers answer with a promise, which an effect must not return.
+  useEffect(() => {
+    note.current?.scrollIntoView({ block: 'nearest' })
+  }, [])
+  return (
+    <div role="alert" className="plan-refused" ref={note}>
+      <Note kind="attention">
+        <p>
+          <strong>The plan has changed, so the order from {shopName} was not moved to History.</strong> A price, a
+          quantity or the stock is different now. Look at the new plan below, then press Purchased again.
+        </p>
+      </Note>
+    </div>
+  )
+}
+
+type Variants = Map<number, string | null>
+
+function GroupPlan({
+  group,
+  alone,
+  updating,
+  leftOut,
+  variants,
+  onRefused,
+}: {
+  group: PlanGroup
+  alone: boolean
+  updating: boolean
+  leftOut: number
+  variants: Variants
+  onRefused: (shopName: string | null) => void
+}) {
   const title = group.group === 'compare' ? 'Compared across shops' : groupNames[group.group]
   return (
     <section className="plan-group" aria-label={title}>
@@ -97,11 +149,13 @@ function GroupPlan({ group, alone }: { group: PlanGroup; alone: boolean }) {
       )}
       <div className="plan-orders">
         {group.orders.map((order) => (
-          <OrderCard key={order.shopId} order={order} group={group} />
+          <OrderCard key={order.shopId} order={order} group={group} updating={updating} onRefused={onRefused} />
         ))}
       </div>
       <div className="plan-side">
-        {(group.group === 'compare' || group.orders.length > 1) && <Total group={group} />}
+        {(group.group === 'compare' || group.orders.length > 1) && (
+          <Total group={group} updating={updating} leftOut={leftOut} />
+        )}
         {!group.proven && (
           <Note>
             <p>
@@ -111,18 +165,22 @@ function GroupPlan({ group, alone }: { group: PlanGroup; alone: boolean }) {
           </Note>
         )}
         <Comparisons comparisons={group.comparisons} />
-        <Tips tips={group.tips} />
+        <Tips tips={group.tips} variants={variants} />
       </div>
     </section>
   )
 }
 
-function Total({ group }: { group: PlanGroup }) {
+function Total({ group, updating, leftOut }: { group: PlanGroup; updating: boolean; leftOut: number }) {
   const saving = savingOf(group)
+  const shippingEstimate = group.orders.some((order) => order.shippingEstimate)
   return (
-    <div className="tag total">
+    <div className="tag total" data-outdated={updating || undefined}>
       <h3 className="tag-label">Total for {count(group.orders.length, 'order')}</h3>
-      <Price dkk={group.totalDkk} className="tag-total" />
+      <p className="tag-sum">
+        <Price dkk={group.totalDkk} className="tag-total" />
+        {updating && <span className="tag-updating">Updating…</span>}
+      </p>
       {saving > 0 && <p className="total-saving">You save {formatDkkShort(saving)}</p>}
       <dl className="total-parts">
         <div>
@@ -130,25 +188,42 @@ function Total({ group }: { group: PlanGroup }) {
           <dd>{formatDkk(group.itemsDkk)}</dd>
         </div>
         <div>
-          <dt>Shipping</dt>
+          <dt>Shipping{shippingEstimate && ', estimate'}</dt>
           <dd>{group.shippingDkk === 0 ? 'Free' : formatDkk(group.shippingDkk)}</dd>
         </div>
       </dl>
       <p className="total-vat">
         With VAT.{group.estimate && ' Some prices or shipping are estimates, marked below their shop.'}
       </p>
+      {leftOut > 0 && (
+        <p className="total-left-out">
+          <a href="#left-out">{count(leftOut, 'item')} on the list can't be ordered yet</a>
+        </p>
+      )}
     </div>
   )
 }
 
-function OrderCard({ order, group }: { order: PlanOrder; group: PlanGroup }) {
+function OrderCard({
+  order,
+  group,
+  updating,
+  onRefused,
+}: {
+  order: PlanOrder
+  group: PlanGroup
+  updating: boolean
+  onRefused: (shopName: string | null) => void
+}) {
   const [busy, setBusy] = useState(false)
   const pieces = order.lines.reduce((sum, line) => sum + line.quantity, 0)
 
   const buy = async () => {
     setBusy(true)
+    keepFocus()
     try {
-      const made = await purchase(group.group, order.shopId)
+      const made = await purchase(group.group, order)
+      onRefused(null)
       toast(`${count(order.lines.length, 'item')} from ${order.shopName} moved to History.`, {
         action: {
           label: 'Undo',
@@ -157,8 +232,9 @@ function OrderCard({ order, group }: { order: PlanOrder; group: PlanGroup }) {
       })
     } catch (error) {
       setBusy(false)
-      toastError(error)
-      void store.fetch('/plan')
+      if (error instanceof ApiError && error.code === 'conflict') onRefused(order.shopName)
+      else toastError(error)
+      store.invalidate('/plan', '/items')
     }
   }
 
@@ -183,12 +259,14 @@ function OrderCard({ order, group }: { order: PlanOrder; group: PlanGroup }) {
             Shipping
             <span className="order-shipping">{shippingText(order)}</span>
           </dt>
-          <dd>{order.shippingDkk === 0 ? 'Free' : formatDkk(order.shippingDkk)}</dd>
+          <dd className={order.shippingEstimate ? 'estimate' : undefined}>
+            {order.shippingDkk === 0 ? 'Free' : formatDkk(order.shippingDkk)}
+          </dd>
         </div>
       </dl>
       <footer className="order-foot">
         <p>Ordered it at {order.shopName}?</p>
-        <Button look="primary" icon="check" busy={busy} writes onClick={() => void buy()}>
+        <Button look="primary" icon="check" busy={busy} aria-disabled={updating} writes onClick={() => void buy()}>
           Purchased
         </Button>
       </footer>
@@ -204,6 +282,7 @@ function OrderLine({ line, shopName }: { line: PlanLine; shopName: string }) {
         <Link to={`/items/${line.itemId}`} className="item-name">
           {keepUnits(line.name)}
         </Link>
+        <Variant of={line.variant} />
         <p className="order-line-facts">
           <StockLabel stock={line.stock} delivery={line.delivery} />
           {line.manual && line.priceAt && <span>Price typed {formatDate(line.priceAt)}</span>}
@@ -215,7 +294,7 @@ function OrderLine({ line, shopName }: { line: PlanLine; shopName: string }) {
         </p>
       </div>
       {line.url && (
-        <ShopLink href={line.url} label={`Open at ${shopName}: ${line.name}`}>
+        <ShopLink href={line.url} label={`Open at ${shopName}: ${itemTitle(line)}`}>
           Open<span className="on-computer"> at {shopName}</span>
         </ShopLink>
       )}
@@ -258,27 +337,29 @@ function Comparisons({ comparisons }: { comparisons: PlanComparison[] }) {
   )
 }
 
-function Tips({ tips }: { tips: PlanTip[] }) {
+function Tips({ tips, variants }: { tips: PlanTip[]; variants: Variants }) {
   if (tips.length === 0) return null
   return (
     <section className="side-block">
       <h3>Worth adding now</h3>
       <ul className="tips">
         {tips.map((tip) => (
-          <TipRow key={`${tip.itemId}-${tip.shopId}`} tip={tip} />
+          <TipRow key={`${tip.itemId}-${tip.shopId}`} tip={tip} variant={variants.get(tip.itemId) ?? null} />
         ))}
       </ul>
     </section>
   )
 }
 
-function TipRow({ tip }: { tip: PlanTip }) {
+function TipRow({ tip, variant }: { tip: PlanTip; variant: string | null }) {
   const [busy, setBusy] = useState(false)
-  const add = async () => {
+  const add = async (button: HTMLElement) => {
+    const next = sameInNextRow(button)
     setBusy(true)
     try {
       await changeItem(tip.itemId, { priority: 'now' })
-      toast(`Moved ${shorten(tip.name)} to Buy now.`, {
+      keepFocus(next)
+      toast(`Moved ${itemTitle({ name: tip.name, variant })} to Buy now.`, {
         action: {
           label: 'Undo',
           run: () => void changeItem(tip.itemId, { priority: 'later' }).catch(toastError),
@@ -297,6 +378,7 @@ function TipRow({ tip }: { tip: PlanTip }) {
         <Link to={`/items/${tip.itemId}`} className="item-name">
           {keepUnits(tip.name)}
         </Link>
+        <Variant of={variant} />
         <p>
           Add it now, from {tip.shopName}, and <strong>save {formatDkkShort(tip.savingDkk)}</strong> in shipping. The
           plan then costs{' '}
@@ -305,7 +387,7 @@ function TipRow({ tip }: { tip: PlanTip }) {
             : `${formatDkkShort(Math.abs(tip.extraDkk))} ${tip.extraDkk < 0 ? 'less' : 'more'}`}
           .
         </p>
-        <Button size="small" icon="plus" busy={busy} writes onClick={() => void add()}>
+        <Button size="small" icon="plus" busy={busy} writes onClick={(event) => void add(event.currentTarget)}>
           Add to Buy now
         </Button>
       </div>
@@ -319,19 +401,20 @@ const reasons: Record<PlanUnavailable['reason'], { text: string; todo: string; h
   needs_variant: { text: 'No variant chosen', todo: 'Choose a variant', hash: '#variant' },
 }
 
-function Unavailable({ items }: { items: PlanUnavailable[] }) {
+function Unavailable({ items, variants }: { items: PlanUnavailable[]; variants: Variants }) {
   if (items.length === 0) return null
   return (
-    <section className="left-out">
-      <h2>Not in the plan</h2>
+    <section className="left-out" id="left-out" aria-labelledby="left-out-title">
+      <h2 id="left-out-title" tabIndex={-1}>Not in the plan</h2>
       <ul className="sheet">
         {items.map((item) => {
           const reason = reasons[item.reason]
           return (
             <li key={item.itemId}>
               <ProductImage src={item.imageUrl} size="small" />
-              <div>
-                <p className="left-out-name">{item.name}</p>
+              <div className="left-out-text">
+                <p className="left-out-name">{keepUnits(item.name)}</p>
+                <Variant of={variants.get(item.itemId)} />
                 <p className="left-out-reason">{reason.text}</p>
               </div>
               <Link className="item-todo" to={`/items/${item.itemId}${reason.hash}`}>

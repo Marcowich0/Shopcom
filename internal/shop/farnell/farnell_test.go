@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/fetch"
 	"github.com/Marcowich0/Shopcom/internal/fetch/fetchtest"
@@ -126,8 +127,8 @@ func TestFailures(t *testing.T) {
 		body   string
 		ok     func(error) bool
 	}{
-		"refused":   {403, "<h1>Developer Inactive</h1> " + secret, func(err error) bool { return errors.Is(err, shop.ErrNeedsKey) }},
-		"limit":     {403, "<h1>Developer Over Qps</h1>", func(err error) bool { return errors.Is(err, ErrLimit) }},
+		"refused":   {403, "<h1>Developer Inactive</h1> " + secret, func(err error) bool { return errors.Is(err, shop.ErrKeyRefused) && !errors.Is(err, shop.ErrNeedsKey) }},
+		"limit":     {403, "<h1>Developer Over Qps</h1>", func(err error) bool { return errors.As(err, &backoff) }},
 		"busy":      {429, "", func(err error) bool { return errors.As(err, &backoff) }},
 		"bad":       {400, secret, func(err error) bool { return err != nil }},
 		"not json":  {200, "<html>" + secret, func(err error) bool { return err != nil }},
@@ -158,6 +159,43 @@ func TestFailures(t *testing.T) {
 	conn := connector(t, secret, func(http.ResponseWriter, *http.Request) {})
 	if _, err := conn.Read(ctx, mustURL(t, powerSupply)); err == nil || strings.Contains(err.Error(), url.QueryEscape(secret)) {
 		t.Errorf("cancelled: %v", err)
+	}
+}
+
+// A key over its limit is left alone, and another key is not.
+func TestLimit(t *testing.T) {
+	for body, wait := range map[string]time.Duration{
+		"<h1>Developer Over Qps</h1>":                    pauseSecond,
+		"<h1>Account Over Queries Per Second Limit</h1>": pauseSecond,
+		"<h1>Developer Over Rate</h1>":                   pauseDay,
+	} {
+		key, asked := secret, 0
+		c := connector(t, "", func(w http.ResponseWriter, _ *http.Request) {
+			asked++
+			w.WriteHeader(http.StatusForbidden)
+			_, _ = w.Write([]byte(body))
+		})
+		c.key = func() string { return key }
+		for range 3 {
+			var pause *fetch.BackoffError
+			_, err := c.Search(context.Background(), shop.Query{MPN: "UHP-350-24"})
+			if !errors.As(err, &pause) || time.Until(pause.Until) > wait || time.Until(pause.Until) < wait-time.Minute/2 {
+				t.Errorf("%s: got %v", body, err)
+			}
+		}
+		if asked != 1 {
+			t.Errorf("%s: asked %d times", body, asked)
+		}
+		key = "another"
+		_, _ = c.Search(context.Background(), shop.Query{MPN: "UHP-350-24"})
+		if asked != 2 {
+			t.Errorf("%s: a new key was not tried", body)
+		}
+		c.rested, key = time.Now(), "another"
+		_, _ = c.Search(context.Background(), shop.Query{MPN: "UHP-350-24"})
+		if asked != 3 {
+			t.Errorf("%s: the pause does not end", body)
+		}
 	}
 }
 

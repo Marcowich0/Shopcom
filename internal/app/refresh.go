@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/Marcowich0/Shopcom/internal/match"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/store"
 )
@@ -66,6 +65,7 @@ type refreshState struct {
 	mu          sync.Mutex
 	done, total int
 	full        bool
+	retrying    bool
 	last        time.Time
 }
 
@@ -101,6 +101,23 @@ func (r *refreshState) claim() bool {
 	}
 	r.full = true
 	return true
+}
+
+// claimRetry makes the caller the one that tries failed shops again.
+func (r *refreshState) claimRetry() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.retrying {
+		return false
+	}
+	r.retrying = true
+	return true
+}
+
+func (r *refreshState) releaseRetry() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.retrying = false
 }
 
 func (r *refreshState) release(last time.Time) {
@@ -319,96 +336,130 @@ func (a *App) RefreshItem(ctx context.Context, id int64) (Item, error) {
 }
 
 func (a *App) refreshOffer(ctx context.Context, id int64, asked time.Time) error {
-	var o store.Offer
-	err := a.Store.View(ctx, func(tx *store.Tx) (err error) {
-		o, err = tx.ActiveOffer(id)
-		return err
-	})
-	if errors.Is(err, store.ErrNotFound) || err == nil && (o.State == store.Rejected || !o.CheckedAt.Before(asked)) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	u, err := url.Parse(o.URL)
-	if err != nil {
-		return err
-	}
-	r, failure := a.read(ctx, u, refreshTimeout)
-	if ctx.Err() != nil {
-		return nil
-	}
-	err = a.Store.Update(ctx, func(tx *store.Tx) error {
-		if o, err = tx.ActiveOffer(id); err != nil {
+	for ctx.Err() == nil {
+		var o store.Offer
+		err := a.Store.View(ctx, func(tx *store.Tx) (err error) {
+			o, err = tx.ActiveOffer(id)
 			return err
+		})
+		if errors.Is(err, store.ErrNotFound) || err == nil && (o.State == store.Rejected || !o.CheckedAt.Before(asked)) {
+			return nil
 		}
-		i, err := tx.ActiveItem(o.ItemID)
 		if err != nil {
 			return err
 		}
-		return a.saveRefresh(tx, i, o, r, failure)
-	})
-	if errors.Is(err, store.ErrNotFound) {
-		return nil // bought or deleted meanwhile
+		u, err := url.Parse(o.URL)
+		if err != nil {
+			return err
+		}
+		r, failure := a.read(ctx, u, refreshTimeout)
+		if ctx.Err() != nil {
+			return nil
+		}
+		again, search := false, false
+		err = a.Store.Update(ctx, func(tx *store.Tx) error {
+			now, err := tx.ActiveOffer(id)
+			if err != nil {
+				return err
+			}
+			if again = now.URL != o.URL || now.VariantID != o.VariantID; again {
+				return nil // Marc chose another variant meanwhile
+			}
+			i, err := tx.ActiveItem(o.ItemID)
+			if err != nil {
+				return err
+			}
+			search, err = a.saveRefresh(tx, i, now, r, failure)
+			return err
+		})
+		if errors.Is(err, store.ErrNotFound) {
+			return nil // bought or deleted meanwhile
+		}
+		if err == nil && search {
+			err = a.startSearches(ctx, o.ItemID)
+		}
+		if err != nil || !again {
+			return err
+		}
 	}
-	return err
+	return nil
 }
 
 // saveRefresh stores what a page shows now. If it could not be read, the old price
-// stays and the problem is shown with it.
-func (a *App) saveRefresh(tx *store.Tx, i store.Item, o store.Offer, r reading, failure *problem) error {
+// stays and the problem is shown with it. search is true if there may be searches to
+// start, because of what the page says about the product.
+func (a *App) saveRefresh(tx *store.Tx, i store.Item, o store.Offer, r reading, failure *problem) (search bool, err error) {
 	pr := a.pricer()
-	o.CheckedAt, o.Error, o.ErrorCode = pr.now, "", ""
 	if err := noteShop(tx, o.ShopID, failure); err != nil {
-		return err
+		return false, err
 	}
 	if failure != nil {
-		o.Error, o.ErrorCode = failure.message, failure.code
-		if failure.code == CodeNotFound {
-			o.Stock, o.ManualStock = shop.StockOut, false // a page that is gone sells nothing
-		}
-		return tx.UpdateOffer(o)
+		o.CheckedAt = pr.now
+		fail(&o, failure)
+		return false, tx.UpdateOffer(o)
 	}
 	p := r.product
-	if len(p.Variants) > 0 && (i.NeedsChoice || o.VariantID != "") && o.Source == store.FromLink {
-		if err := a.saveVariants(tx, i.ID, p); err != nil {
-			return err
+	if len(p.Variants) > 0 {
+		if p, err = a.refreshVariants(tx, i, o, p, pr.now); err != nil {
+			return false, err
 		}
 	}
-	if p.Price == nil && len(p.Variants) > 0 && !i.NeedsChoice {
-		if o.VariantID != "" || o.Variant != "" {
-			p = pickVariant(p, o)
-		} else {
-			p.Stock = shop.StockUnknown // it is about all variants, not Marc's
-		}
+	before := o
+	gone, err := renew(tx, &o, p, r.partial, pr.now)
+	if err != nil {
+		return false, err
 	}
-	hadPrice, wasNew := o.Price != nil, !isUsed(o)
-	if err := apply(tx, &o, p, r.partial, pr.now); err != nil {
-		return err
+	if gone {
+		return true, errors.Join(tx.DeleteOffer(o.ID), a.forget(tx, o), a.queueUnmatched(tx, i))
 	}
-	if wasNew && isUsed(o) && o.Source == store.FromSearch && o.State == store.Accepted {
-		// Shopcom accepted it by itself as new, so now Marc has to say.
-		_, answered, err := tx.Answer(o)
-		if err != nil {
-			return err
-		}
-		if !answered {
-			o.State, o.MatchReason = store.Suggested, "The shop now sells it as used or refurbished"
-		}
-	}
-	if hadPrice && p.Price == nil && o.ManualPrice == nil && o.Stock != shop.StockOut {
+	if before.Price != nil && p.Price == nil && o.ManualPrice == nil && o.Stock != shop.StockOut {
 		o.Error, o.ErrorCode = "The shop shows no price now. This is the last one seen.", CodeNotProduct
 	}
-	return errors.Join(tx.UpdateOffer(o), pr.record(tx, o))
+	if err := errors.Join(tx.UpdateOffer(o), pr.record(tx, o)); err != nil {
+		return false, err
+	}
+	if o.Name == before.Name && o.Brand == before.Brand && o.EAN == before.EAN && o.MPN == before.MPN {
+		return false, nil
+	}
+	// The page tells more or something else about the product than before. That can
+	// give the item a barcode, or change whether this is the same product.
+	if err := a.settle(tx, i.ID); err != nil {
+		return false, err
+	}
+	if _, err := tx.ActiveOffer(o.ID); errors.Is(err, store.ErrNotFound) {
+		return true, a.queueUnmatched(tx, i)
+	}
+	return true, nil
 }
 
-func isUsed(o store.Offer) bool { return match.Used(o.Name) || match.Used(o.Variant) }
+// refreshVariants stores the choices that the page of o lists now, if Marc chooses from
+// them, and returns p as it is for the variant he has chosen.
+func (a *App) refreshVariants(tx *store.Tx, i store.Item, o store.Offer, p shop.Product, now time.Time) (shop.Product, error) {
+	have, err := tx.Variants(i.ID)
+	if err != nil {
+		return p, err
+	}
+	if len(have) > 0 && have[0].OfferID == o.ID {
+		o.CheckedAt = now
+		if err := saveVariants(tx, o, p); err != nil {
+			return p, err
+		}
+	}
+	switch {
+	case p.Price != nil || i.NeedsChoice:
+	case o.VariantID != "" || o.Variant != "":
+		return pickVariant(p, o), nil
+	default:
+		p.Stock = shop.StockUnknown // it is about all variants, not Marc's
+	}
+	return p, nil
+}
 
 // pickVariant returns the chosen variant of o out of a page that lists them all.
 func pickVariant(p shop.Product, o store.Offer) shop.Product {
 	for _, v := range p.Variants {
 		if v.ID == o.VariantID || o.VariantID == "" && v.Name == o.Variant {
-			p.Price, p.Stock, p.EAN, p.MPN, p.Image = v.Price, v.Stock, v.EAN, v.MPN, v.Image
+			p.Price, p.Listed, p.QuantityPrices, p.Stock, p.EAN, p.MPN, p.Image = v.Price, v.Listed, v.QuantityPrices, v.Stock, v.EAN, v.MPN, v.Image
 			return p
 		}
 	}
@@ -458,10 +509,14 @@ func (a *App) planRetry(tx *store.Tx) error {
 	)
 }
 
-// retryFailed checks the offers again whose shop could not be reached.
+// retryFailed checks the offers again whose shop could not be reached. It stays due
+// until it is done, so that a restart does not lose it.
 func (a *App) retryFailed(ctx context.Context) error {
+	if !a.refreshes.claimRetry() {
+		return nil
+	}
 	var offers []store.Offer
-	err := a.Store.Update(ctx, func(tx *store.Tx) error {
+	err := a.Store.View(ctx, func(tx *store.Tx) error {
 		all, err := tx.ActiveOffers()
 		if err != nil {
 			return err
@@ -471,15 +526,17 @@ func (a *App) retryFailed(ctx context.Context) error {
 				offers = append(offers, o)
 			}
 		}
-		return setTimeSetting(tx, refreshRetryKey, time.Time{})
+		return nil
 	})
 	if err != nil {
+		a.refreshes.releaseRetry()
 		return err
 	}
 	a.refreshOffers(offers, false, a.now(), func() {
 		if err := a.Store.Update(a.ctx, a.planRetry); err != nil && a.ctx.Err() == nil {
 			a.Log.Error("the next try could not be planned", "error", err)
 		}
+		a.refreshes.releaseRetry()
 	})
 	return nil
 }

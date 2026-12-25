@@ -23,12 +23,25 @@
   font-size: var(--text-xl);
 }
 
+.item-head-variant {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0 var(--s1);
+  margin-top: var(--s1);
+}
+
+.item-head-variant .variant-chosen {
+  font-size: var(--text-m);
+}
+
 .item-head-text {
   display: contents;
 }
 
-.item-head-text h1 {
+.item-head-name {
   align-self: center;
+  min-width: 0;
 }
 
 .item-head-text > .facts,
@@ -72,9 +85,6 @@
   min-width: 0;
 }
 
-.item-section {
-}
-
 .section-head {
   display: flex;
   align-items: center;
@@ -111,6 +121,27 @@
 }
 
 /* Prices */
+
+.quantity-prices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s4);
+  margin-top: 2px;
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.quantity-prices strong {
+  font-weight: var(--medium);
+}
+
+.quantity-prices [data-used] {
+  color: var(--ink);
+}
+
+.quantity-prices [data-used] strong {
+  font-weight: var(--bold);
+}
 
 .offer {
   display: grid;
@@ -260,7 +291,7 @@
 
 .match-table {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 
 .match-side {
@@ -286,14 +317,19 @@
   max-width: 9rem;
 }
 
-.match-side p {
+.match-side p:not(.variant-chosen) {
+  overflow-wrap: anywhere;
   font-weight: var(--medium);
   line-height: 1.3;
 }
 
+.match-side .link {
+  min-height: var(--target);
+}
+
 .match-codes > div {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   padding: var(--s2) var(--s4);
   border-top: 1px solid var(--line);
 }
@@ -347,17 +383,6 @@
   flex-wrap: wrap;
   align-items: center;
   gap: var(--s3);
-}
-
-.chosen {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--s3);
-}
-
-.chosen p {
-  color: var(--ink-2);
 }
 
 .notes-head {
@@ -624,6 +649,8 @@
 }
 
 .dialog-text {
+  display: grid;
+  gap: var(--s2);
   color: var(--ink-2);
 }
 
@@ -687,10 +714,6 @@
     display: grid;
     align-content: center;
     gap: var(--s4);
-  }
-
-  .item-head-text h1 {
-    align-self: start;
   }
 
   .item-head-actions {

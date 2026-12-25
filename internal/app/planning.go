@@ -56,6 +56,7 @@ type PlanLine struct {
 	ItemID   int64      `json:"itemId"`
 	OfferID  int64      `json:"offerId"`
 	Name     string     `json:"name"`
+	Variant  *string    `json:"variant"`
 	ImageURL *string    `json:"imageUrl"`
 	URL      string     `json:"url"`
 	Quantity int64      `json:"quantity"`
@@ -112,17 +113,32 @@ func unid(s string) int64 {
 	return n
 }
 
-// rules returns the shipping rule of each shop: Marc's, or else the shop's own.
-func (a *App) rules(pr pricer, shops []store.Shop) map[string]plan.Rule {
+// rules returns the shipping rule of each shop: Marc's, or else the shop's own. The
+// latter is left out if it does not hold for something that may be bought there now;
+// shipping is then what the pages say, or the default.
+func (a *App) rules(l *listed, shops []store.Shop) map[string]plan.Rule {
+	except := map[string]bool{}
+	for _, i := range l.items {
+		for _, o := range l.offers[i.ID] {
+			if o.NoShippingRule && i.Priority == Now && !i.NeedsChoice && l.usable(o) {
+				except[o.ShopID] = true
+			}
+		}
+	}
 	rules := map[string]plan.Rule{}
 	for _, s := range shops {
 		if s.Fee != nil {
 			rules[s.ID] = plan.Rule{Fee: *s.Fee, FreeFrom: s.FreeFrom}
-		} else if r, ok := pr.stated(a.Internet.Shipping[s.ID]); ok {
+		} else if r, ok := l.stated(a.Internet.Shipping[s.ID]); ok && !except[s.ID] {
 			rules[s.ID] = r
 		}
 	}
 	return rules
+}
+
+// unsureShipping reports whether home delivery of o can cost more than its page says.
+func unsureShipping(o store.Offer) bool {
+	return o.ManualShipping == nil && (o.ShippingUncertain || o.NoShippingRule)
 }
 
 // stated converts a shop's own shipping rule. ok is false if there is none, or no
@@ -141,7 +157,7 @@ func (p pricer) stated(r shop.ShippingRule) (rule plan.Rule, ok bool) {
 }
 
 func (l *listed) planOffer(o store.Offer) plan.Offer {
-	p := l.price(o)
+	p := l.unitPrice(o)
 	return plan.Offer{ID: id(o.ID), ShopID: o.ShopID, UnitPrice: p.dkk, Stock: o.Stock, Shipping: l.shipping(o), PriceEstimate: p.estimate}
 }
 
@@ -158,7 +174,7 @@ func (a *App) Plan(ctx context.Context) (Plan, error) {
 	if err != nil {
 		return Plan{}, err
 	}
-	in := plan.Input{Rules: a.rules(l.pricer, shops)}
+	in := plan.Input{Rules: a.rules(l, shops)}
 	open := map[shop.Group][]Unavailable{} // items that need a choice first
 	for _, i := range l.items {
 		if i.NeedsChoice {
@@ -245,14 +261,16 @@ func (l *listed) plan(res plan.Result, open map[shop.Group][]Unavailable, shops 
 			}
 			for _, ln := range o.Lines {
 				i, offer := items[ln.ItemID], offers[ln.OfferID]
-				p := l.price(offer)
-				po.Estimate = po.Estimate || ln.PriceEstimate
+				p := l.unitPrice(offer)
+				po.ShippingEstimate = po.ShippingEstimate || o.ShippingSource == plan.ShippingFromPage && unsureShipping(offer)
+				po.Estimate = po.Estimate || po.ShippingEstimate || ln.PriceEstimate
 				po.Lines = append(po.Lines, PlanLine{
-					ItemID: i.ID, OfferID: offer.ID, Name: i.Name, ImageURL: l.image(i.ImageID), URL: offer.URL,
+					ItemID: i.ID, OfferID: offer.ID, Name: i.Name, Variant: text(i.Variant), ImageURL: l.image(i.ImageID), URL: offer.URL,
 					Quantity: ln.Quantity, UnitDKK: ln.UnitPrice, TotalDKK: ln.Total, Stock: offer.Stock,
 					Delivery: text(offer.Delivery), Estimate: ln.PriceEstimate, Manual: p.manual, PriceAt: moment(p.at),
 				})
 			}
+			pg.Estimate = pg.Estimate || po.Estimate
 			pg.Orders = append(pg.Orders, po)
 		}
 		for _, u := range g.plan.Unavailable {

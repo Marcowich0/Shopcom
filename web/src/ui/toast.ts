@@ -28,6 +28,10 @@ export function dismissToast(id: number) {
   publish(toasts.filter((other) => other.id !== id))
 }
 
+export function clearToasts() {
+  if (toasts.length > 0) publish([])
+}
+
 export const toastStore = {
   subscribe(listener: () => void) {
     listeners.add(listener)

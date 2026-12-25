@@ -34,6 +34,7 @@ func TestLoad(t *testing.T) {
 		"a host that is a name": {with(access, "SHOPCOM_HOST", "localhost"), "SHOPCOM_HOST"},
 		"a made-up time zone":   {with(access, "TZ", "Mars/Olympus"), "TZ"},
 		"a profile over http":   {with(access, "SHOPCOM_UCP_PROFILE_URL", "http://example.com"), "SHOPCOM_UCP_PROFILE_URL"},
+		"a profile at GitHub":   {with(access, "SHOPCOM_UCP_PROFILE_URL", "https://raw.githubusercontent.com/a/b/main/p.json"), "SHOPCOM_UCP_PROFILE_URL"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c.env = with(c.env, "SHOPCOM_INITIAL_PASSWORD", "hunter2hunter2")

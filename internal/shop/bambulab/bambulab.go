@@ -8,16 +8,22 @@
 //
 // The listed prices include German VAT. The store's help page says that Danish VAT
 // is charged instead when the parcel goes to Denmark, so the price at checkout is
-// about 5% higher. Read returns the Danish price, in EUR, with VATIncluded true: a
-// page that says 19.99 gives 21.00.
+// about 5% higher. Read returns the Danish price, in EUR, with VATIncluded and
+// VATConverted true, and the price on the page in Listed: a page that says 19.99 gives
+// 21.00.
 //
 // Source, read 2026-12-25: https://eu.store.bambulab.com/a/faq, "Prices listed on the
 // product pages now include the applicable value-added tax rate for Germany […]. For
 // customers outside of Germany, the value-added tax rate displayed at checkout will
-// be adjusted based on the shipping country."
+// be adjusted based on the shipping country." The checkout says "Prices currently
+// include Germany VAT. Final tax and order total will be updated after you select a
+// shipping address."
 //
-// The price is for one unit. The store sometimes gives a discount for several rolls
-// of filament, mixed freely, which is not included.
+// # Quantity prices
+//
+// Filament is cheaper from 4 rolls and up. The store counts all rolls in the order
+// together, while Product.QuantityPrices only looks at one variant, so an order of
+// several colours can be cheaper than Shopcom says.
 package bambulab
 
 import (
@@ -45,10 +51,11 @@ const (
 
 // DefaultShipping is what the store charges for home delivery in Denmark.
 //
-// Printers, AMS units and the Smoke Purifier never ship free and cost more, so the
-// rule is too low for them.
+// It does not hold for printers, AMS units and the Smoke Purifier, which never ship free
+// and cost more. The limit, "Free Shipping over €55 (most EU countries)", is on the page
+// of every product it holds for, and not on the pages of a printer and an AMS unit. For
+// a product without it, Product.NoShippingRule is set. So it is if the limit changes.
 //
-// The limit is on every product page: "Free Shipping over €55 (most EU countries)".
 // The fee is only on the shipping policy, which robots.txt keeps programs away from.
 // It was read as a search engine shows it: "Denmark: purchases under €55: €10".
 var DefaultShipping = shop.ShippingRule{
@@ -58,6 +65,9 @@ var DefaultShipping = shop.ShippingRule{
 	Source:      "https://eu.store.bambulab.com/policies/shipping-policy",
 	Checked:     "2026-12-25",
 }
+
+// freeShipping finds the limit on a product page, in any language.
+var freeShipping = regexp.MustCompile(`€ ?55 \(`)
 
 // Connector reads the EU store.
 type Connector struct{ client *fetch.Client }
@@ -107,11 +117,31 @@ func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) 
 	}
 	p, err := page.ShopProduct()
 	p.ShopID, p.FetchedAt = ID, time.Now()
-	p.Price = inDenmark(p.Price)
+	p.VATConverted = true
+	p.NoShippingRule = !freeShipping.MatchString(page.Text())
+	steps := discounts(page)
+	if link, e := url.Parse(p.URL); e == nil {
+		p.QuantityPrices = cheaper(steps[link.Query().Get("id")], p.Price)
+	}
+	p.Listed, p.Price = p.Price, inDenmark(p.Price)
 	for i := range p.Variants {
-		p.Variants[i].Price = inDenmark(p.Variants[i].Price)
+		v := &p.Variants[i]
+		v.QuantityPrices = cheaper(steps[v.ID], v.Price)
+		v.Listed, v.Price = v.Price, inDenmark(v.Price)
 	}
 	return p, err
+}
+
+// cheaper returns the listed quantity prices that are lower than the listed price for
+// one, with Danish VAT.
+func cheaper(steps []shop.QuantityPrice, one *shop.Money) []shop.QuantityPrice {
+	var out []shop.QuantityPrice
+	for _, s := range steps {
+		if one != nil && s.Price.Currency == one.Currency && s.Price.Minor < one.Minor {
+			out = append(out, shop.QuantityPrice{From: s.From, Price: *inDenmark(&s.Price)})
+		}
+	}
+	return out
 }
 
 // inDenmark replaces the German VAT in a listed price with Danish VAT.

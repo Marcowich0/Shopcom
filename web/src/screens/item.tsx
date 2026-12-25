@@ -5,8 +5,8 @@ import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type { Item, ItemsResponse, ItemSummary, Priority, SearchedShop } from '../api/types.ts'
 import { useBusy } from '../lib/busy.ts'
-import { count, keepUnits, shorten } from '../lib/format.ts'
-import { Empty, LoadError, Loading, ProductImage, Skeleton, StaleNote } from '../ui/bits.tsx'
+import { count, itemTitle, keepUnits, variantText } from '../lib/format.ts'
+import { Empty, LoadError, Loading, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { ConfirmDialog } from '../ui/dialog.tsx'
 import { Segmented, Stepper } from '../ui/field.tsx'
@@ -20,7 +20,12 @@ import { PriceHistory } from './price-chart.tsx'
 
 export function ItemScreen() {
   const { id } = useParams()
-  const key = `/items/${Number(id)}`
+  // Going from one item to another starts afresh, with its own notes and dialogs.
+  return <ItemPage key={id} id={Number(id)} />
+}
+
+function ItemPage({ id }: { id: number }) {
+  const key = `/items/${id}`
   const list = useData<ItemsResponse>('/items')
   // The refresh of one item is counted together with all others.
   const checking = list.data?.refresh.running ?? false
@@ -28,12 +33,22 @@ export function ItemScreen() {
     every: (item) => (checking || item.status === 'searching') && 2000,
   })
   const retry = () => void store.fetch(key)
-  const summary: ItemSummary | undefined = data ?? list.data?.items.find((item) => item.id === Number(id))
+  const summary: ItemSummary | undefined = data ?? list.data?.items.find((item) => item.id === id)
   const name = summary?.name
+  const navigate = useNavigate()
+  const { hash, state } = useLocation()
+  const fromList = (state as { fromList?: boolean } | null)?.fromList === true
+  // The list and the plan link straight to the choice.
+  const [choosing, setChoosing] = useState(hash === '#variant')
 
   useEffect(() => {
     document.title = name ? `${name} – Shopcom` : 'Shopcom'
   }, [name])
+
+  useEffect(() => {
+    // Asked for once. A reload must not open it again.
+    if (hash === '#variant') window.history.replaceState(window.history.state, '', window.location.pathname)
+  }, [hash])
 
   if (error instanceof ApiError && error.code === 'not_found') {
     return (
@@ -53,22 +68,48 @@ export function ItemScreen() {
 
   return (
     <article className="item-page">
-      <Link className="back" to="/">
+      {/* Going back, rather than to a new list, keeps the place in it. */}
+      <Link
+        className="back"
+        to="/"
+        onClick={(event) => {
+          if (!fromList || event.ctrlKey || event.metaKey || event.shiftKey) return
+          event.preventDefault()
+          void navigate(-1)
+        }}
+      >
         <Icon name="back" size={18} /> List
       </Link>
-      {summary && <ItemHead item={summary} full={data} checking={checking} />}
+      {summary && <ItemHead item={summary} full={data} checking={checking} onChoose={() => setChoosing(true)} />}
       {data ? (
-        <ItemBody item={data} note={<StaleNote error={error} at={at} retry={retry} />} />
+        <ItemBody
+          item={data}
+          note={<StaleNote error={error} at={at} retry={retry} />}
+          onChoose={() => setChoosing(true)}
+        />
       ) : error ? (
         <LoadError error={error} retry={retry} what="this item" />
       ) : (
         <ItemSkeleton head={!summary} />
       )}
+      {choosing && data && data.variants.length > 0 && (
+        <VariantDialog item={data} chosen={data.variant} onClose={() => setChoosing(false)} />
+      )}
     </article>
   )
 }
 
-function ItemHead({ item, full, checking }: { item: ItemSummary; full: Item | undefined; checking: boolean }) {
+function ItemHead({
+  item,
+  full,
+  checking,
+  onChoose,
+}: {
+  item: ItemSummary
+  full: Item | undefined
+  checking: boolean
+  onChoose: () => void
+}) {
   const [refreshing, refresh] = useBusy()
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const navigate = useNavigate()
@@ -79,7 +120,7 @@ function ItemHead({ item, full, checking }: { item: ItemSummary; full: Item | un
     void navigate('/')
     try {
       await deleteItem(item.id)
-      toast(`Removed ${shorten(item.name)}.`)
+      toast(`Removed ${itemTitle(item)}.`)
     } catch (error) {
       toastError(error)
     }
@@ -89,7 +130,19 @@ function ItemHead({ item, full, checking }: { item: ItemSummary; full: Item | un
     <header className="item-head">
       <ProductImage src={item.imageUrl} size="large" />
       <div className="item-head-text">
-        <h1 tabIndex={-1}>{keepUnits(item.name)}</h1>
+        <div className="item-head-name">
+          <h1 tabIndex={-1}>{keepUnits(item.name)}</h1>
+          {item.variant && (
+            <div className="item-head-variant">
+              <Variant of={item.variant} />
+              {full && full.variants.length > 0 && (
+                <Button look="quiet" size="small" onClick={onChoose}>
+                  Change<span className="hidden"> the variant</span>
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
         {full && <Facts item={full} />}
         <div className="item-choices">
           <Segmented<Priority>
@@ -136,7 +189,7 @@ function ItemHead({ item, full, checking }: { item: ItemSummary; full: Item | un
           onConfirm={() => void remove()}
           onClose={() => setDialog(null)}
         >
-          {item.name} is removed from the list, with its prices, notes and price history. This can't be undone.
+          {item.variant ? `${item.name}, ${variantText(item.variant)},` : item.name} is removed from the list, with its prices, notes and price history. This can't be undone.
         </ConfirmDialog>
       )}
     </header>
@@ -162,16 +215,13 @@ function Facts({ item }: { item: Item }) {
   )
 }
 
-function ItemBody({ item, note }: { item: Item; note: React.ReactNode }) {
+function ItemBody({ item, note, onChoose }: { item: Item; note: React.ReactNode; onChoose: () => void }) {
   // The list and the plan link straight to what an item needs.
   const { hash } = useLocation()
-  const hasVariants = item.variants.length > 0
-  const [variantsOpen, setVariantsOpen] = useState(hash === '#variant' && hasVariants)
   useEffect(() => {
     if (hash) document.getElementById(hash.slice(1))?.scrollIntoView({ block: 'start' })
   }, [hash])
 
-  const chosen = item.offers.find((offer) => offer.state === 'accepted' && offer.variant)?.variant
   return (
     <div className="item-columns">
       <div className="item-main">
@@ -182,7 +232,7 @@ function ItemBody({ item, note }: { item: Item; note: React.ReactNode }) {
               <h2>Which one?</h2>
               <p>This product comes in {count(item.variants.length, 'variant')}, with their own prices.</p>
             </div>
-            <Button look="primary" onClick={() => setVariantsOpen(true)}>
+            <Button look="primary" onClick={onChoose}>
               Choose a variant
             </Button>
           </section>
@@ -192,21 +242,9 @@ function ItemBody({ item, note }: { item: Item; note: React.ReactNode }) {
         <PriceHistory history={item.history} />
       </div>
       <aside className="item-aside" aria-label="About this item">
-        {hasVariants && chosen && (
-          <section className="aside-block chosen">
-            <div>
-              <h2>Variant</h2>
-              <p>{chosen}</p>
-            </div>
-            <Button size="small" onClick={() => setVariantsOpen(true)}>
-              Change
-            </Button>
-          </section>
-        )}
         <Notes item={item} />
         <SearchedShops item={item} />
       </aside>
-      {variantsOpen && <VariantDialog item={item} chosen={chosen ?? null} onClose={() => setVariantsOpen(false)} />}
     </div>
   )
 }

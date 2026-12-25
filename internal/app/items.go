@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -144,7 +145,8 @@ func (a *App) addLink(ctx context.Context, i store.Item, link string) (item Item
 			return 0, err
 		}
 		if id != 0 {
-			return id, a.attach(tx, id, r, u.String(), failure)
+			_, err := a.attach(tx, id, r, u.String(), failure)
+			return id, err
 		}
 		created = true
 		return a.create(tx, i, r, u.String(), failure)
@@ -223,7 +225,7 @@ func (a *App) sameItem(tx *store.Tx, r reading) (int64, error) {
 // create makes a new item out of r.
 func (a *App) create(tx *store.Tx, i store.Item, r reading, link string, failure *problem) (int64, error) {
 	p := r.product
-	i.Name, i.Brand, i.MPN = p.Name, p.Brand, p.MPN
+	i.Name, i.Variant, i.Brand, i.MPN = p.Name, p.Variant, p.Brand, p.MPN
 	i.NeedsChoice = len(p.Variants) > 0
 	if realBarcode(p.EAN) {
 		i.EAN = p.EAN
@@ -240,48 +242,53 @@ func (a *App) create(tx *store.Tx, i store.Item, r reading, link string, failure
 		return 0, err
 	}
 	i.ID = id
-	if err := a.saveVariants(tx, id, p); err != nil {
+	offer, err := a.attach(tx, id, r, link, failure)
+	if err != nil {
 		return 0, err
 	}
-	if err := a.attach(tx, id, r, link, failure); err != nil {
+	if err := saveVariants(tx, offer, p); err != nil {
 		return 0, err
 	}
 	return id, a.queueSearches(tx, i)
 }
 
-// attach adds the product in r, which Marc says is the item, to the item.
-func (a *App) attach(tx *store.Tx, itemID int64, r reading, link string, failure *problem) error {
+// attach adds the product in r, which Marc says is the item, to the item, and returns
+// its offer.
+func (a *App) attach(tx *store.Tx, itemID int64, r reading, link string, failure *problem) (store.Offer, error) {
 	pr := a.pricer()
 	o, err := a.newOffer(tx, itemID, r, link, pr.now)
 	if err != nil {
-		return err
+		return o, err
 	}
 	o.MatchReason = reasonYou
 	if failure != nil {
-		o.Error, o.ErrorCode = failure.message, failure.code
+		fail(&o, failure)
 	}
 	offers, err := tx.OffersOf(itemID)
 	if err != nil {
-		return err
+		return o, err
 	}
 	if known := find(offers, o.ShopID, o.URL, o.Variant); known != nil {
-		if err := apply(tx, known, r.product, r.partial, pr.now); err != nil {
-			return err
+		if failure != nil {
+			r.product.Name = "" // it may only be the words in the link
 		}
-		known.State, known.Link, known.MatchReason = store.Accepted, link, reasonYou
-		known.CheckedAt, known.Error, known.ErrorCode = o.CheckedAt, o.Error, o.ErrorCode
+		if err := apply(tx, known, r.product, r.partial, pr.now); err != nil {
+			return o, err
+		}
+		known.State, known.Source, known.Link, known.MatchReason = store.Accepted, store.FromLink, link, reasonYou
+		known.CheckedAt, known.Error, known.ErrorCode = o.CheckedAt, "", ""
+		if failure != nil {
+			fail(known, failure)
+		}
 		err = errors.Join(tx.UpdateOffer(*known), pr.record(tx, *known))
 		o = *known
 	} else {
 		err = pr.insert(tx, &o)
 	}
 	if err != nil {
-		return err
+		return o, err
 	}
-	if err := tx.SetAnswer(o, true); err != nil {
-		return err
-	}
-	return a.settle(tx, itemID)
+	return o, errors.Join(tx.SetAnswer(o, true), a.settle(tx, itemID))
 }
 
 // settle uses what is now known about an item: it judges the suggestions again, and
@@ -298,13 +305,17 @@ func (a *App) settle(tx *store.Tx, itemID int64) error {
 	return a.queueUnmatched(tx, i)
 }
 
-func (a *App) saveVariants(tx *store.Tx, itemID int64, p shop.Product) error {
+// saveVariants stores the choices on the page of o, which was read just now.
+func saveVariants(tx *store.Tx, o store.Offer, p shop.Product) error {
 	if len(p.Variants) == 0 {
 		return nil
 	}
 	vs := make([]store.Variant, len(p.Variants))
 	for n, v := range p.Variants {
-		vs[n] = store.Variant{ID: v.ID, Name: v.Name, URL: v.URL, Price: v.Price, VATIncluded: p.VATIncluded, Stock: v.Stock, EAN: v.EAN, MPN: v.MPN}
+		vs[n] = store.Variant{
+			ID: v.ID, Name: v.Name, URL: v.URL, OfferID: o.ID, ReadAt: o.CheckedAt, Price: v.Price, Listed: v.Listed, QuantityPrices: v.QuantityPrices,
+			VATIncluded: p.VATIncluded, VATConverted: p.VATConverted, Stock: v.Stock, EAN: v.EAN, MPN: v.MPN,
+		}
 		if v.Image != "" {
 			id, err := tx.ImageFor(v.Image)
 			if err != nil {
@@ -313,7 +324,7 @@ func (a *App) saveVariants(tx *store.Tx, itemID int64, p shop.Product) error {
 			vs[n].ImageID = id
 		}
 	}
-	return tx.SetVariants(itemID, vs)
+	return tx.SetVariants(o.ItemID, vs)
 }
 
 func (a *App) addByHand(ctx context.Context, i store.Item, n NewItem) (item Item, created bool, err error) {
@@ -441,7 +452,7 @@ func (a *App) ChangeItem(ctx context.Context, id int64, c ItemChange) (Item, err
 		if err != nil {
 			return 0, err
 		}
-		before := query(i)
+		before := i
 		set := func(dst *string, v *string, check func(string) (string, error)) {
 			if v != nil && err == nil {
 				*dst, err = check(*v)
@@ -463,17 +474,23 @@ func (a *App) ChangeItem(ctx context.Context, id int64, c ItemChange) (Item, err
 		if err != nil {
 			return 0, err
 		}
+		if i.EAN == before.EAN && i.MPN == before.MPN && i.Brand == before.Brand {
+			return id, tx.UpdateItem(i)
+		}
+		if i.Brand != before.Brand {
+			i.BrandOffer = 0
+		}
 		if i.EAN != before.EAN {
 			i.EANOffer = 0
 		}
 		if i.MPN != before.MPN {
 			i.MPNOffer = 0
 		}
+		// What was learned may have come from the product that the wrong code stood for,
+		// and would keep that one on the list.
+		unlearn(&i)
 		if err := tx.UpdateItem(i); err != nil {
 			return 0, err
-		}
-		if i.EAN == before.EAN && i.MPN == before.MPN && i.Brand == before.Brand {
-			return id, nil
 		}
 		// What Marc typed goes first: an empty field stays empty until the new
 		// search fills it, so clearing a wrong code works.
@@ -493,15 +510,11 @@ func (a *App) rejudgeAll(tx *store.Tx, i store.Item) error {
 		return err
 	}
 	for _, o := range offers {
-		if o.Source != store.FromSearch {
-			continue
+		open, err := openQuestion(tx, o)
+		if err == nil && open {
+			_, _, err = rejudge(tx, i, o)
 		}
-		if _, answered, err := tx.Answer(o); err != nil {
-			return err
-		} else if answered {
-			continue
-		}
-		if _, _, err := rejudge(tx, i, o); err != nil {
+		if err != nil {
 			return err
 		}
 	}
@@ -557,11 +570,12 @@ func (a *App) ChooseVariant(ctx context.Context, id int64, variantID string) (It
 		if err != nil {
 			return 0, err
 		}
-		o := variantOffer(offers)
-		if o == nil {
+		n := slices.IndexFunc(offers, func(o store.Offer) bool { return o.ID == v.OfferID })
+		if n < 0 {
 			return 0, &Error{CodeConflict, "The shop's offer was removed. Add the link again."}
 		}
-		now := a.now()
+		o := offers[n]
+		others := slices.Delete(offers, n, n+1)
 		changed := o.VariantID != v.ID
 		wasOpen := i.NeedsChoice
 		o.Variant, o.VariantID, o.EAN, o.MPN = v.Name, v.ID, v.EAN, v.MPN
@@ -570,49 +584,69 @@ func (a *App) ChooseVariant(ctx context.Context, id int64, variantID string) (It
 		}
 		if changed {
 			// Nothing about the previous variant holds for this one.
-			o.Price, o.PriceAt, o.ManualPrice, o.ManualAt, o.PriceDeclined = nil, time.Time{}, nil, time.Time{}, false
-			o.ManualStock = false
+			o.Price, o.Listed, o.QuantityPrices, o.PriceAt, o.ManualStock = nil, nil, nil, time.Time{}, false
+			dropManualPrice(&o)
+			if !wasOpen {
+				o.Shipping, o.ShippingUncertain, o.ManualShipping, o.Delivery = nil, false, nil, ""
+			}
+			o.Error, o.ErrorCode = "", ""
 		}
 		if v.Price != nil {
-			// The price is as old as the reading it came from.
-			o.Price, o.VATIncluded, o.PriceAt = v.Price, v.VATIncluded, o.CheckedAt
+			if v.VATIncluded != o.VATIncluded {
+				o.Shipping, o.ShippingUncertain = nil, false
+			}
+			o.Price, o.Listed, o.QuantityPrices, o.PriceAt = v.Price, v.Listed, v.QuantityPrices, v.ReadAt
+			o.VATIncluded, o.VATConverted = v.VATIncluded, v.VATConverted
 		}
-		o.Stock = v.Stock
+		if !o.ManualStock {
+			o.Stock = v.Stock
+		}
 		if v.ImageID != 0 {
 			o.ImageID, i.ImageID = v.ImageID, v.ImageID
 		}
-		i.NeedsChoice = false
+		i.NeedsChoice, i.Variant = false, v.Name
 		if changed {
-			i.EAN, i.MPN, i.EANOffer, i.MPNOffer = "", v.MPN, 0, 0
+			i.EAN, i.MPN, i.BrandOffer, i.EANOffer, i.MPNOffer = "", v.MPN, 0, 0, 0
 			if realBarcode(v.EAN) {
 				i.EAN = v.EAN
 			}
 		}
-		pr := a.pricer()
-		pr.now = now
-		err = errors.Join(tx.UpdateOffer(*o), tx.SetAnswer(*o, true), pr.record(tx, *o), tx.UpdateItem(i))
-		if err != nil {
+		if twin := find(others, o.ShopID, o.URL, o.Variant); twin != nil {
+			// Marc had added the variant that this offer now is, too.
+			if err := tx.DeleteOffer(twin.ID); err != nil {
+				return 0, err
+			}
+			others = slices.DeleteFunc(others, func(o store.Offer) bool { return o.ID == twin.ID })
+		}
+		if err := errors.Join(tx.UpdateOffer(o), tx.UpdateItem(i)); err != nil {
 			return 0, err
 		}
 		if changed && !wasOpen {
-			if err := a.rejudgeAll(tx, i); err != nil {
+			if err := askAgain(tx, id, others); err != nil {
 				return 0, err
 			}
 		}
-		if changed {
-			return id, a.queueSearches(tx, i)
+		if err := errors.Join(tx.SetAnswer(o, true), a.pricer().record(tx, o)); err != nil || !changed {
+			return id, err
 		}
-		return id, nil
+		return id, errors.Join(a.rejudgeAll(tx, i), a.queueSearches(tx, i))
 	})
 	return item, missing("The item", err)
 }
 
-// variantOffer returns the offer that the variants of an item belong to: the one its
-// link made.
-func variantOffer(offers []store.Offer) *store.Offer {
-	for n := range offers {
-		if offers[n].Source == store.FromLink {
-			return &offers[n]
+// askAgain takes back Marc's answers about the other offers of an item: he gave them for
+// the variant he had chosen before.
+func askAgain(tx *store.Tx, itemID int64, others []store.Offer) error {
+	if err := tx.ForgetAnswers(itemID); err != nil {
+		return err
+	}
+	for _, o := range others {
+		if o.Source == store.FromSearch {
+			continue // Shopcom judges it again itself
+		}
+		o.State, o.MatchReason = store.Suggested, "You added it for another variant"
+		if err := tx.UpdateOffer(o); err != nil {
+			return err
 		}
 	}
 	return nil

@@ -41,6 +41,7 @@ CREATE TABLE items (
 	id           INTEGER PRIMARY KEY AUTOINCREMENT,
 	status       TEXT NOT NULL CHECK (status IN ('active', 'purchased')),
 	name         TEXT NOT NULL,
+	variant      TEXT NOT NULL,
 	brand        TEXT NOT NULL,
 	ean          TEXT NOT NULL,
 	mpn          TEXT NOT NULL,
@@ -50,6 +51,7 @@ CREATE TABLE items (
 	quantity     INTEGER NOT NULL CHECK (quantity > 0),
 	grp          TEXT NOT NULL,
 	needs_choice INTEGER NOT NULL,
+	brand_offer  INTEGER,
 	ean_offer    INTEGER,
 	mpn_offer    INTEGER,
 	created_at   INTEGER NOT NULL
@@ -57,19 +59,26 @@ CREATE TABLE items (
 CREATE INDEX items_by_status ON items (status, created_at);
 CREATE INDEX items_by_image ON items (image_id);
 
+-- offer_id is the offer whose page listed the choices, and read_at when it did.
 CREATE TABLE variants (
-	item_id      INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
-	variant_id   TEXT NOT NULL,
-	pos          INTEGER NOT NULL,
-	name         TEXT NOT NULL,
-	url          TEXT NOT NULL,
-	image_id     INTEGER REFERENCES images (id) ON DELETE SET NULL,
-	price        INTEGER,
-	currency     TEXT NOT NULL,
-	vat_included INTEGER NOT NULL,
-	stock        TEXT NOT NULL,
-	ean          TEXT NOT NULL,
-	mpn          TEXT NOT NULL,
+	item_id         INTEGER NOT NULL REFERENCES items (id) ON DELETE CASCADE,
+	variant_id      TEXT NOT NULL,
+	pos             INTEGER NOT NULL,
+	offer_id        INTEGER NOT NULL,
+	read_at         INTEGER NOT NULL,
+	name            TEXT NOT NULL,
+	url             TEXT NOT NULL,
+	image_id        INTEGER REFERENCES images (id) ON DELETE SET NULL,
+	price           INTEGER,
+	currency        TEXT NOT NULL,
+	vat_included    INTEGER NOT NULL,
+	vat_converted   INTEGER NOT NULL,
+	listed          INTEGER,
+	listed_currency TEXT NOT NULL,
+	quantity_prices TEXT NOT NULL,
+	stock           TEXT NOT NULL,
+	ean             TEXT NOT NULL,
+	mpn             TEXT NOT NULL,
 	PRIMARY KEY (item_id, variant_id)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX variants_by_image ON variants (image_id);
@@ -93,6 +102,10 @@ CREATE TABLE offers (
 	price           INTEGER,
 	currency        TEXT NOT NULL,
 	vat_included    INTEGER NOT NULL,
+	vat_converted   INTEGER NOT NULL,
+	listed          INTEGER,
+	listed_currency TEXT NOT NULL,
+	quantity_prices TEXT NOT NULL, -- JSON, or empty
 	price_at        INTEGER,
 	price_declined  INTEGER NOT NULL,
 	manual_price    INTEGER,
@@ -102,6 +115,8 @@ CREATE TABLE offers (
 	delivery        TEXT NOT NULL,
 	shipping        INTEGER,
 	ship_currency   TEXT NOT NULL,
+	ship_uncertain  INTEGER NOT NULL,
+	no_ship_rule    INTEGER NOT NULL,
 	manual_shipping INTEGER,
 	checked_at      INTEGER,
 	error           TEXT NOT NULL,
@@ -170,6 +185,7 @@ CREATE TABLE purchase_lines (
 	item_id     INTEGER NOT NULL UNIQUE REFERENCES items (id),
 	offer_id    INTEGER NOT NULL,
 	name        TEXT NOT NULL,
+	variant     TEXT NOT NULL,
 	image_id    INTEGER REFERENCES images (id) ON DELETE SET NULL,
 	url         TEXT NOT NULL,
 	quantity    INTEGER NOT NULL,

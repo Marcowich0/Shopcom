@@ -11,6 +11,8 @@ export type Snapshot<T = unknown> = {
   loading: boolean
   /** When the data came from the server, in milliseconds. */
   at: number | null
+  /** Something it depends on has changed since, or is changing now. */
+  outdated: boolean
 }
 
 export type Patch<T = unknown> = { key: string; apply: (data: T) => T }
@@ -23,13 +25,15 @@ type Entry = {
   inFlight: Promise<void> | null
   again: boolean
   stale: boolean
+  /** Changes on their way to the server that will make this out of date. */
+  awaited: number
   snapshot: Snapshot
   listeners: Set<() => void>
 }
 
 export type Persisted = Record<string, { data: unknown; at: number }>
 
-const empty: Snapshot = { data: undefined, error: null, loading: false, at: null }
+const empty: Snapshot = { data: undefined, error: null, loading: false, at: null, outdated: false }
 
 export class Store {
   readonly #load: (key: string) => Promise<unknown>
@@ -55,6 +59,7 @@ export class Store {
         inFlight: null,
         again: false,
         stale: true,
+        awaited: 0,
         snapshot: empty,
         listeners: new Set(),
       }
@@ -78,7 +83,8 @@ export class Store {
       entry.base === undefined
         ? undefined
         : entry.patches.reduce<unknown>((value, patch) => patch.apply(value), entry.base)
-    entry.snapshot = { ...entry.snapshot, ...change, data }
+    const outdated = data !== undefined && (entry.stale || entry.awaited > 0)
+    entry.snapshot = { ...entry.snapshot, ...change, data, outdated }
     for (const listener of entry.listeners) listener()
   }
 
@@ -152,10 +158,15 @@ export class Store {
       if (!entry) continue
       entry.stale = true
       entry.epoch++
+      this.#publish(entry)
       if (entry.listeners.size === 0) continue
       if (entry.inFlight) entry.again = true
       else void this.fetch(key)
     }
+  }
+
+  keys(): string[] {
+    return [...this.#entries.keys()]
   }
 
   isStale(key: string): boolean {
@@ -165,6 +176,7 @@ export class Store {
   /**
    * Shows a change at once and sends it. Changes in the same scope are sent one at a time,
    * in order. `done` puts the server's answer in place before the patches are lifted.
+   * `outdates` names what the server works out again because of it, and is not true until then.
    */
   async mutate<R>(change: {
     scope: string
@@ -173,6 +185,7 @@ export class Store {
     patches: Patch<any>[]
     send: () => Promise<R>
     done?: (result: R) => void
+    outdates?: string[]
   }): Promise<R> {
     const id = ++this.#patchId
     const session = this.#session
@@ -182,6 +195,11 @@ export class Store {
       return entry
     })
     for (const entry of new Set(touched)) this.#publish(entry)
+    const waiting = (change.outdates ?? []).map((key) => this.#entry(key))
+    for (const entry of waiting) {
+      entry.awaited++
+      this.#publish(entry)
+    }
 
     const before = this.#queues.get(change.scope) ?? Promise.resolve()
     const run = before.then(change.send, change.send)
@@ -195,6 +213,10 @@ export class Store {
       for (const entry of new Set(touched)) {
         entry.patches = entry.patches.filter((patch) => patch.id !== id)
         entry.epoch++
+        this.#publish(entry)
+      }
+      for (const entry of waiting) {
+        entry.awaited--
         this.#publish(entry)
       }
     }

@@ -337,6 +337,30 @@ textarea.input {
   color: var(--tag-ink-2);
 }
 
+/* While the total is worked out again. Most often that is too quick to mention. */
+.tag-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 var(--s2);
+}
+
+.tag-updating {
+  font-size: var(--text-s);
+  animation: appear var(--quick) 400ms backwards;
+}
+
+.tag[data-outdated] .tag-total {
+  opacity: 0.45;
+  transition: opacity var(--quick) 400ms;
+}
+
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+
 .tag-total {
   font-size: var(--text-3xl);
   font-weight: 720;
@@ -375,6 +399,11 @@ textarea.input {
   height: 48px;
 }
 
+.product-image[data-size='row'] {
+  width: 56px;
+  height: 56px;
+}
+
 .product-image[data-size='medium'] {
   width: 72px;
   height: 72px;
@@ -406,6 +435,14 @@ textarea.input {
 .estimate {
   color: var(--ink-3);
   font-style: italic;
+}
+
+/* The chosen colour, size or kind of an item, under its name. */
+.variant-chosen {
+  font-size: var(--text-s);
+  line-height: 1.35;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
 }
 
 .stock {

@@ -13,6 +13,8 @@ import type {
   NewOffer,
   OfferPatch,
   Plan,
+  PlanGroup,
+  PlanOrder,
   Purchase,
   PurchasesResponse,
   Refresh,
@@ -68,6 +70,7 @@ export function changeItem(id: number, change: ItemPatch): Promise<Item> {
     patches: patchItem(id, 'notes' in change ? change : shown),
     send: () => send<Item>('PATCH', itemKey(id), change),
     done: keep,
+    outdates: 'priority' in change || 'quantity' in change ? ['/plan'] : [],
   })
 }
 
@@ -102,7 +105,20 @@ const itemAction = (id: number, path: string, body?: unknown): Promise<Item> =>
 
 export const chooseVariant = (id: number, variantId: string) => itemAction(id, 'variant', { variantId })
 export const searchShops = (id: number) => itemAction(id, 'search')
-export const refreshItem = (id: number) => itemAction(id, 'refresh')
+
+/** The list says how far the checking is, and it may be over before the first look. */
+export async function refreshItem(id: number): Promise<void> {
+  await itemAction(id, 'refresh')
+  store.invalidate('/items')
+  await store.fetch('/items')
+  store.invalidate(itemKey(id), '/plan')
+}
+
+/** After prices were checked, every item and the plan can be different. */
+export function pricesChecked() {
+  store.invalidate('/plan', ...store.keys().filter((key) => key.startsWith('/items/')))
+}
+
 export const addOffer = (id: number, offer: NewOffer) => itemAction(id, 'offers', offer)
 
 export function changeOffer(itemId: number, offerId: number, change: OfferPatch): Promise<Item> {
@@ -144,13 +160,12 @@ export async function refreshAll(): Promise<void> {
   store.update<ItemsResponse>('/items', (data) => ({ ...data, refresh }))
 }
 
-/** Moves one shop's lines to the history. */
-export async function purchase(group: Plan['groups'][number]['group'], shopId: string): Promise<Purchase> {
-  const order = store
-    .get<Plan>('/plan')
-    .data?.groups.find((other) => other.group === group)
-    ?.orders.find((other) => other.shopId === shopId)
-  if (!order) throw new Error('The plan has changed. Look at it again.')
+/**
+ * Moves one shop's lines to the history. The server gets what was on screen, and refuses
+ * with a `conflict` when that is no longer the plan.
+ */
+export async function purchase(group: PlanGroup['group'], order: PlanOrder): Promise<Purchase> {
+  const { shopId } = order
   const bought = new Set(order.lines.map((line) => line.itemId))
   // Until the server has worked out the plan without these items, the rest of it stands.
   const planLeft = (plan: Plan): Plan => ({
@@ -183,7 +198,8 @@ export async function purchase(group: Plan['groups'][number]['group'], shopId: s
       send<{ purchase: Purchase }>('POST', '/purchases', {
         shopId,
         group,
-        lines: order.lines.map(({ itemId, offerId }) => ({ itemId, offerId })),
+        shippingDkk: order.shippingDkk,
+        lines: order.lines.map(({ itemId, offerId, quantity, unitDkk }) => ({ itemId, offerId, quantity, unitDkk })),
       }),
     done: (result) => {
       store.update('/items', itemsLeft)

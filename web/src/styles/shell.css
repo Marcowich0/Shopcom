@@ -176,4 +176,5 @@
   gap: var(--s6);
   min-height: 100dvh;
   padding: var(--gutter);
+  text-align: center;
 }

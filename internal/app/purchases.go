@@ -27,6 +27,7 @@ type Purchase struct {
 // PurchaseLine is an item as it was when it was bought.
 type PurchaseLine struct {
 	Name     string  `json:"name"`
+	Variant  *string `json:"variant"`
 	ImageURL *string `json:"imageUrl"`
 	URL      *string `json:"url"`
 	Quantity int64   `json:"quantity"`
@@ -34,22 +35,26 @@ type PurchaseLine struct {
 	TotalDKK int64   `json:"totalDkk"`
 }
 
-// Order names what was bought at one shop.
+// Order is what was bought at one shop, as the plan showed it to Marc.
 type Order struct {
-	ShopID string
-	Group  shop.Group
-	Lines  []OrderLine
+	ShopID      string
+	Group       shop.Group
+	Lines       []OrderLine
+	ShippingDKK int64
 }
 
 // OrderLine is an item and the offer it was bought at.
-type OrderLine struct{ ItemID, OfferID int64 }
+type OrderLine struct{ ItemID, OfferID, Quantity, UnitDKK int64 }
+
+// errOtherPlan means that the plan is no longer the one that Marc saw.
+var errOtherPlan = &Error{CodeConflict, "The plan has changed. Look at it again before you confirm."}
 
 func showPurchase(p store.Purchase, failed map[int64]bool) Purchase {
 	out := Purchase{ID: p.ID, ShopID: p.ShopID, ShopName: p.ShopName, At: p.At, Lines: []PurchaseLine{}, ShippingDKK: p.Shipping, CanUndo: true}
 	for _, l := range p.Lines {
 		total := l.UnitPrice * l.Quantity
 		out.ItemsDKK += total
-		out.Lines = append(out.Lines, PurchaseLine{l.Name, imageURL(l.ImageID, failed), text(l.URL), l.Quantity, l.UnitPrice, total})
+		out.Lines = append(out.Lines, PurchaseLine{l.Name, text(l.Variant), imageURL(l.ImageID, failed), text(l.URL), l.Quantity, l.UnitPrice, total})
 	}
 	out.TotalDKK = out.ItemsDKK + out.ShippingDKK
 	return out
@@ -72,9 +77,9 @@ func (a *App) Purchases(ctx context.Context) ([]Purchase, error) {
 	return out, err
 }
 
-// Buy moves the items of one order from the list to the history, at the prices known
-// now. Repeating it, as a double click does, changes nothing and returns the same
-// purchase.
+// Buy moves the items of one order from the list to the history. If a price, a quantity
+// or the shipping is no longer what the order says, nothing changes and the error has
+// CodeConflict. Repeating it, as a double click does, returns the same purchase.
 func (a *App) Buy(ctx context.Context, order Order) (Purchase, error) {
 	if len(order.Lines) == 0 {
 		return Purchase{}, invalid("The order is empty.")
@@ -96,7 +101,7 @@ func (a *App) Buy(ctx context.Context, order Order) (Purchase, error) {
 		if errors.Is(err, store.ErrNotFound) {
 			var repeated bool
 			if p, repeated, err = earlier(tx, order); err == nil && !repeated {
-				err = &Error{CodeConflict, "The list has changed. Look at the plan again."}
+				err = errOtherPlan
 			}
 		} else if err == nil {
 			p.ID, err = tx.AddPurchase(p)
@@ -107,16 +112,19 @@ func (a *App) Buy(ctx context.Context, order Order) (Purchase, error) {
 	return out, err
 }
 
-// purchase makes the record of an order. It returns store.ErrNotFound if an item or
-// offer is not on the list.
+// purchase makes the record of an order, and checks it against what the plan is now. It
+// returns store.ErrNotFound if an item or offer is not on the list.
 func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, error) {
 	s, err := tx.Shop(order.ShopID)
 	if err != nil {
 		return store.Purchase{}, missing("The shop", err)
 	}
-	l := &listed{pricer: a.pricer()}
+	l, err := a.load(tx)
+	if err != nil {
+		return store.Purchase{}, err
+	}
 	p := store.Purchase{ShopID: s.ID, ShopName: s.Name, At: l.now}
-	in := plan.Input{Rules: a.rules(l.pricer, []store.Shop{s})}
+	in := plan.Input{Rules: a.rules(l, []store.Shop{s})}
 	for _, ln := range order.Lines {
 		i, err := tx.ActiveItem(ln.ItemID)
 		if err != nil {
@@ -127,16 +135,16 @@ func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, error) {
 			return p, err
 		}
 		if o.ItemID != i.ID || o.ShopID != s.ID || i.Group != order.Group || o.State != store.Accepted || i.NeedsChoice {
-			return p, &Error{CodeConflict, "The list has changed. Look at the plan again."}
+			return p, errOtherPlan
 		}
 		po := l.planOffer(o)
-		if po.UnitPrice == nil {
-			return p, &Error{CodeConflict, i.Name + " has no price. Type the price you paid first."}
+		if po.UnitPrice == nil || *po.UnitPrice != ln.UnitDKK || i.Quantity != ln.Quantity {
+			return p, errOtherPlan
 		}
 		po.Stock = shop.StockUnknown // it was bought, whatever the page said
 		in.Items = append(in.Items, plan.Item{ID: id(i.ID), Quantity: i.Quantity, Priority: plan.Now, Group: i.Group, Offers: []plan.Offer{po}})
 		p.Lines = append(p.Lines, store.PurchaseLine{
-			ItemID: i.ID, OfferID: o.ID, Name: i.Name, ImageID: i.ImageID, URL: o.URL, Quantity: i.Quantity, UnitPrice: *po.UnitPrice,
+			ItemID: i.ID, OfferID: o.ID, Name: i.Name, Variant: i.Variant, ImageID: i.ImageID, URL: o.URL, Quantity: i.Quantity, UnitPrice: *po.UnitPrice,
 		})
 	}
 	// With one shop to choose from, the plan is that order, with its shipping.
@@ -145,6 +153,9 @@ func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, error) {
 		return p, planError(err)
 	}
 	p.Shipping = res.Compare.ShippingTotal + res.BambuLab.ShippingTotal + res.AliExpress.ShippingTotal
+	if p.Shipping != order.ShippingDKK {
+		return p, errOtherPlan
+	}
 	return p, nil
 }
 
@@ -154,11 +165,11 @@ func earlier(tx *store.Tx, order Order) (p store.Purchase, ok bool, err error) {
 	if errors.Is(err, store.ErrNotFound) {
 		return p, false, nil
 	}
-	if err != nil || p.ShopID != order.ShopID || len(p.Lines) != len(order.Lines) {
+	if err != nil || p.ShopID != order.ShopID || p.Shipping != order.ShippingDKK || len(p.Lines) != len(order.Lines) {
 		return p, false, err
 	}
 	for _, l := range p.Lines {
-		if !slices.Contains(order.Lines, OrderLine{l.ItemID, l.OfferID}) {
+		if !slices.Contains(order.Lines, OrderLine{l.ItemID, l.OfferID, l.Quantity, l.UnitPrice}) {
 			return p, false, nil
 		}
 	}

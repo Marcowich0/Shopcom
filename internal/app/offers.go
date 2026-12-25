@@ -44,10 +44,15 @@ func (a *App) AddOffer(ctx context.Context, itemID int64, n NewOffer) (Item, err
 	}
 	h := handOffer{ShopID: n.ShopID, ShopName: n.ShopName, URL: u, PriceDKK: n.PriceDKK, ShippingDKK: n.ShippingDKK, Stock: n.Stock}
 	item, err := a.afterwards(ctx, func(tx *store.Tx) (int64, error) {
-		if _, err := tx.ActiveItem(itemID); err != nil {
+		i, err := tx.ActiveItem(itemID)
+		if err != nil {
 			return 0, err
 		}
-		if _, err := a.handShop(tx, &h); err != nil {
+		c, err := a.handShop(tx, &h)
+		if err != nil {
+			return 0, err
+		}
+		if err := sameGroup(i, groupOf(c)); err != nil {
 			return 0, err
 		}
 		return itemID, a.saveHandOffer(tx, itemID, h)
@@ -76,15 +81,36 @@ func (a *App) addOfferLink(ctx context.Context, itemID int64, u *url.URL) (Item,
 		return Item{}, invalid("This product comes in several variants. Choose one at the shop and paste its link.")
 	}
 	item, err := a.afterwards(ctx, func(tx *store.Tx) (int64, error) {
-		if _, err := tx.ActiveItem(itemID); err != nil {
+		i, err := tx.ActiveItem(itemID)
+		if err != nil {
+			return 0, err
+		}
+		if err := sameGroup(i, r.group); err != nil {
 			return 0, err
 		}
 		if err := errors.Join(tx.AddShop(r.shopID, r.shopName), noteShop(tx, r.shopID, failure)); err != nil {
 			return 0, err
 		}
-		return itemID, a.attach(tx, itemID, r, u.String(), failure)
+		_, err = a.attach(tx, itemID, r, u.String(), failure)
+		return itemID, err
 	})
 	return item, missing("The item", err)
+}
+
+// groupOf returns the group of a shop, which has no connector if c is nil.
+func groupOf(c shop.Connector) shop.Group {
+	if c == nil {
+		return shop.GroupCompare
+	}
+	return c.Group()
+}
+
+// sameGroup refuses an offer from a shop whose products are planned apart from i.
+func sameGroup(i store.Item, g shop.Group) error {
+	if i.Group != g {
+		return invalid("This shop is not compared with the shops of this item. Add the product as an item of its own.")
+	}
+	return nil
 }
 
 // handOffer is an offer that Marc typed.
@@ -177,9 +203,12 @@ func (a *App) saveHandOffer(tx *store.Tx, itemID int64, h handOffer) error {
 	if err != nil {
 		return err
 	}
-	if known := find(offers, o.ShopID, o.URL, ""); known != nil {
-		o = *known
-		o.State = store.Accepted
+	for _, known := range offers {
+		if known.ShopID == o.ShopID && known.URL == o.URL && known.Variant == "" {
+			o = known
+			o.State = store.Accepted
+			break
+		}
 	}
 	if h.PriceDKK != nil {
 		if err := setManualPrice(&o, *h.PriceDKK, pr.now); err != nil {
@@ -207,7 +236,7 @@ func (a *App) saveHandOffer(tx *store.Tx, itemID int64, h handOffer) error {
 
 func checkAmount(v int64) error {
 	if v < 0 || v > maxPrice {
-		return invalid("The amount must be between 0 and 10,000,000 kr.")
+		return invalid("The amount must be between 0 and 10.000.000 kr.")
 	}
 	return nil
 }
@@ -331,25 +360,23 @@ func (a *App) answer(tx *store.Tx, o store.Offer) error {
 		return errors.Join(tx.SetAnswer(o, true), a.settle(tx, o.ItemID))
 	case store.Suggested:
 		// Marc takes back an answer; the question is open again.
-		if err := tx.ForgetAnswer(o); err != nil {
-			return err
-		}
-	default:
-		if err := tx.SetAnswer(o, false); err != nil {
-			return err
-		}
+		return errors.Join(tx.ForgetAnswer(o), a.forget(tx, o))
 	}
-	return a.forget(tx, o)
+	return errors.Join(tx.SetAnswer(o, false), a.forget(tx, o))
 }
 
-// forget drops what the item learned from o.
+// forget drops what the item learned from o, which is no longer accepted or no longer
+// there. What was found with it is judged and searched for again.
 func (a *App) forget(tx *store.Tx, o store.Offer) error {
 	i, err := tx.ActiveItem(o.ItemID)
-	if err != nil {
+	if err != nil || !learnedFrom(i, o.ID) {
 		return err
 	}
-	unlearn(&i, o.ID)
-	return tx.UpdateItem(i)
+	unlearn(&i)
+	if _, err := a.judge(tx, &i); err != nil {
+		return err
+	}
+	return a.queueSearches(tx, i)
 }
 
 // DeleteOffer removes an offer. If the app found it, it is not suggested again.
@@ -359,7 +386,7 @@ func (a *App) DeleteOffer(ctx context.Context, id int64) (Item, error) {
 		if err != nil {
 			return 0, err
 		}
-		return o.ItemID, errors.Join(tx.SetAnswer(o, false), a.forget(tx, o), tx.DeleteOffer(id))
+		return o.ItemID, errors.Join(tx.SetAnswer(o, false), tx.DeleteOffer(id), a.forget(tx, o))
 	})
 	return item, missing("The offer", err)
 }

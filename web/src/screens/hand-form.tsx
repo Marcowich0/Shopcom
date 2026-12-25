@@ -4,7 +4,7 @@ import { addItem } from '../api/actions.ts'
 import { useData } from '../api/cache.ts'
 import type { NewItem, Priority, Settings, Shop } from '../api/types.ts'
 import { dismissAdding, useAdding } from '../lib/adding.ts'
-import { parseDkk, shorten } from '../lib/format.ts'
+import { itemTitle, parseDkk } from '../lib/format.ts'
 import { findLink, hostOf, productNameFrom, shopNameFrom } from '../lib/link.ts'
 import { Note } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
@@ -105,7 +105,7 @@ export function HandForm({ url = '', onClose }: { url?: string; onClose: () => v
       const { item, existed } = await addItem(body)
       if (failed) dismissAdding(failed.id)
       onClose()
-      toast(existed ? `${shorten(item.name)} is already on your list.` : `Added ${shorten(item.name)}.`, {
+      toast(existed ? `${itemTitle(item)} is already on your list.` : `Added ${itemTitle(item)}.`, {
         action: { label: 'Open', run: () => void navigate(`/items/${item.id}`) },
       })
     } catch (error) {

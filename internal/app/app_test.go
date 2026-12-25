@@ -98,7 +98,7 @@ func TestSpecPowerSupplyWithoutKey(t *testing.T) {
 	}
 	until(t, "Farnell is read with the key", func() bool { return at(t, w.item(i.ID), "farnell").PriceDKK != nil })
 	o := at(t, w.item(i.ID), "farnell")
-	if *o.PriceDKK != 62304 || !o.VATAdded || *o.ShippingDKK != 11250 || o.Original != nil || o.Error != nil {
+	if *o.PriceDKK != 62304 || !o.VATAdded || *o.ShippingDKK != 11250 || *o.Original != *dkk(49843) || o.VAT != vatAdded || o.Error != nil {
 		t.Errorf("with a key: %+v", o)
 	}
 	s, err := w.Settings(t.Context())
@@ -460,7 +460,6 @@ func TestVariants(t *testing.T) {
 	w := newWorld(t)
 	link := "https://eu.store.bambulab.com/products/pla-basic"
 	w.pictures["https://img.example/black.jpg"] = []byte("\xff\xd8\xff\xe0")
-	eur := func(minor int64) *shop.Money { return &shop.Money{Minor: minor, Currency: "EUR"} }
 	page := shop.Product{URL: link, Name: "PLA Basic", Brand: "Bambu Lab", VATIncluded: true, Stock: shop.StockUnknown, Variants: []shop.Variant{
 		{ID: "1", Name: "Black", URL: link + "?id=1", Price: eur(2100), Stock: shop.StockIn, Image: "https://img.example/black.jpg"},
 		{ID: "2", Name: "White", URL: link + "?id=2", Price: eur(2500), Stock: shop.StockOut},
@@ -684,7 +683,7 @@ func TestVATIsExact(t *testing.T) {
 func TestDailyRefresh(t *testing.T) {
 	w := newWorld(t)
 	w.proshop.put(card)
-	i := w.add(cardLink)
+	w.add(cardLink)
 	w.pass(30 * time.Minute)
 	time.Sleep(30 * time.Millisecond)
 	if n := w.proshop.readCount(cardLink); n != 1 {
@@ -712,8 +711,8 @@ func TestDailyRefresh(t *testing.T) {
 	}
 
 	// Bought items are left alone.
-	o := w.item(i.ID).Offers[0]
-	if _, err := w.Buy(t.Context(), Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, o.ID}}}); err != nil {
+	p := w.plan()
+	if _, err := w.Buy(t.Context(), asOrder(p, p.Orders[0])); err != nil {
 		t.Fatal(err)
 	}
 	before := w.proshop.readCount(cardLink)
@@ -859,7 +858,7 @@ func TestBuyAndUndo(t *testing.T) {
 	if len(p.Orders) != 1 || p.Orders[0].ShippingDKK != 0 || p.TotalDKK != 58400 {
 		t.Fatalf("plan: %+v", p)
 	}
-	order := Order{"computersalg", shop.GroupCompare, []OrderLine{{p.Orders[0].Lines[0].ItemID, p.Orders[0].Lines[0].OfferID}}}
+	order := asOrder(p, p.Orders[0])
 
 	// A double click is one purchase.
 	var wg sync.WaitGroup
@@ -913,19 +912,23 @@ func TestBuyChecksTheOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pro, cs := at(t, i, "proshop").ID, at(t, i, "computersalg").ID
+	pro := OrderLine{i.ID, at(t, i, "proshop").ID, 1, 35100}
+	cs := OrderLine{i.ID, at(t, i, "computersalg").ID, 1, 29200}
 	for name, c := range map[string]struct {
 		order Order
 		want  string
 	}{
-		"nothing":            {Order{"proshop", shop.GroupCompare, nil}, CodeInvalid},
-		"an unknown shop":    {Order{"nowhere", shop.GroupCompare, []OrderLine{{i.ID, pro}}}, CodeNotFound},
-		"another shop":       {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, cs}}}, CodeConflict},
-		"another group":      {Order{"proshop", shop.GroupBambuLab, []OrderLine{{i.ID, pro}}}, CodeConflict},
-		"another item":       {Order{"proshop", shop.GroupCompare, []OrderLine{{other.ID, pro}}}, CodeConflict},
-		"twice":              {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro}, {i.ID, pro}}}, CodeInvalid},
-		"an item that's not": {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro}, {999, pro}}}, CodeConflict},
-		"without a price":    {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro}, {other.ID, other.Offers[0].ID}}}, CodeConflict},
+		"nothing":            {Order{"proshop", shop.GroupCompare, nil, 0}, CodeInvalid},
+		"an unknown shop":    {Order{"nowhere", shop.GroupCompare, []OrderLine{pro}, 4500}, CodeNotFound},
+		"another shop":       {Order{"proshop", shop.GroupCompare, []OrderLine{cs}, 4500}, CodeConflict},
+		"another group":      {Order{"proshop", shop.GroupBambuLab, []OrderLine{pro}, 4500}, CodeConflict},
+		"another item":       {Order{"proshop", shop.GroupCompare, []OrderLine{{other.ID, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
+		"twice":              {Order{"proshop", shop.GroupCompare, []OrderLine{pro, pro}, 4500}, CodeInvalid},
+		"an item that's not": {Order{"proshop", shop.GroupCompare, []OrderLine{pro, {999, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
+		"without a price":    {Order{"proshop", shop.GroupCompare, []OrderLine{pro, {other.ID, other.Offers[0].ID, 1, 0}}, 4500}, CodeConflict},
+		"another quantity":   {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 2, 35100}}, 4500}, CodeConflict},
+		"another price":      {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 1, 35000}}, 4500}, CodeConflict},
+		"other shipping":     {Order{"proshop", shop.GroupCompare, []OrderLine{pro}, 0}, CodeConflict},
 	} {
 		if _, err := w.Buy(t.Context(), c.order); code(err) != c.want {
 			t.Errorf("%s: %v", name, err)

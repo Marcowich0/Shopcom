@@ -17,22 +17,24 @@ type Item struct {
 	ID                    int64
 	Status                string
 	Name, Brand, EAN, MPN string
+	Variant               string // the one Marc wants, or ""
 	Notes                 string
 	ImageID               int64 // 0 is none
 	Priority              string
 	Quantity              int64
 	Group                 shop.Group
-	NeedsChoice           bool  // Marc has to pick a variant first
-	EANOffer, MPNOffer    int64 // the offer the code was learned from, or 0
-	CreatedAt             time.Time
+	NeedsChoice           bool // Marc has to pick a variant first
+	// The offer that the brand or code was learned from, or 0.
+	BrandOffer, EANOffer, MPNOffer int64
+	CreatedAt                      time.Time
 }
 
-const itemColumns = `id, status, name, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice, ean_offer, mpn_offer, created_at`
+const itemColumns = `id, status, name, variant, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice, brand_offer, ean_offer, mpn_offer, created_at`
 
 func scanItem(scan func(...any) error) (Item, error) {
 	var i Item
-	err := scan(&i.ID, &i.Status, &i.Name, &i.Brand, &i.EAN, &i.MPN, &i.Notes, ref{&i.ImageID}, &i.Priority, &i.Quantity,
-		&i.Group, &i.NeedsChoice, ref{&i.EANOffer}, ref{&i.MPNOffer}, ms{&i.CreatedAt})
+	err := scan(&i.ID, &i.Status, &i.Name, &i.Variant, &i.Brand, &i.EAN, &i.MPN, &i.Notes, ref{&i.ImageID}, &i.Priority, &i.Quantity,
+		&i.Group, &i.NeedsChoice, ref{&i.BrandOffer}, ref{&i.EANOffer}, ref{&i.MPNOffer}, ms{&i.CreatedAt})
 	return i, err
 }
 
@@ -48,18 +50,19 @@ func (t *Tx) ActiveItem(id int64) (Item, error) {
 
 // InsertItem adds i and returns its ID.
 func (t *Tx) InsertItem(i Item) (int64, error) {
-	return t.insert(`INSERT INTO items (status, name, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice, ean_offer, mpn_offer, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		i.Status, i.Name, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
-		refTo(i.EANOffer), refTo(i.MPNOffer), at(i.CreatedAt))
+	return t.insert(`INSERT INTO items (status, name, variant, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice,
+		brand_offer, ean_offer, mpn_offer, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		i.Status, i.Name, i.Variant, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
+		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), at(i.CreatedAt))
 }
 
 // UpdateItem writes every field of i.
 func (t *Tx) UpdateItem(i Item) error {
-	return t.change(`UPDATE items SET status = ?, name = ?, brand = ?, ean = ?, mpn = ?, notes = ?, image_id = ?, priority = ?,
-		quantity = ?, grp = ?, needs_choice = ?, ean_offer = ?, mpn_offer = ? WHERE id = ?`,
-		i.Status, i.Name, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
-		refTo(i.EANOffer), refTo(i.MPNOffer), i.ID)
+	return t.change(`UPDATE items SET status = ?, name = ?, variant = ?, brand = ?, ean = ?, mpn = ?, notes = ?, image_id = ?, priority = ?,
+		quantity = ?, grp = ?, needs_choice = ?, brand_offer = ?, ean_offer = ?, mpn_offer = ? WHERE id = ?`,
+		i.Status, i.Name, i.Variant, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
+		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), i.ID)
 }
 
 // DeleteItem removes an item on the list and everything that belongs to it.
@@ -69,27 +72,35 @@ func (t *Tx) DeleteItem(id int64) error {
 
 // Variant is one choice for an item, such as a colour.
 type Variant struct {
-	ID, Name, URL string
-	ImageID       int64
-	Price         *shop.Money
-	VATIncluded   bool
-	Stock         shop.Stock
-	EAN, MPN      string
+	ID, Name, URL  string
+	OfferID        int64     // the offer whose page lists it
+	ReadAt         time.Time // when it did
+	ImageID        int64
+	Price          *shop.Money
+	VATIncluded    bool
+	VATConverted   bool
+	Listed         *shop.Money
+	QuantityPrices []shop.QuantityPrice
+	Stock          shop.Stock
+	EAN, MPN       string
 }
+
+const variantColumns = `variant_id, offer_id, read_at, name, url, image_id, price, currency, vat_included, vat_converted, listed, listed_currency,
+	quantity_prices, stock, ean, mpn`
 
 func scanVariant(scan func(...any) error) (Variant, error) {
 	var v Variant
-	var price *int64
-	var currency string
-	err := scan(&v.ID, &v.Name, &v.URL, ref{&v.ImageID}, &price, &currency, &v.VATIncluded, &v.Stock, &v.EAN, &v.MPN)
-	v.Price = money(price, currency)
+	var price, listed *int64
+	var currency, listedCurrency string
+	err := scan(&v.ID, &v.OfferID, ms{&v.ReadAt}, &v.Name, &v.URL, ref{&v.ImageID}, &price, &currency, &v.VATIncluded, &v.VATConverted,
+		&listed, &listedCurrency, prices{&v.QuantityPrices}, &v.Stock, &v.EAN, &v.MPN)
+	v.Price, v.Listed = money(price, currency), money(listed, listedCurrency)
 	return v, err
 }
 
 // Variants returns the choices for an item, in the shop's order.
 func (t *Tx) Variants(itemID int64) ([]Variant, error) {
-	return list(t, scanVariant, `SELECT variant_id, name, url, image_id, price, currency, vat_included, stock, ean, mpn
-		FROM variants WHERE item_id = ? ORDER BY pos`, itemID)
+	return list(t, scanVariant, `SELECT `+variantColumns+` FROM variants WHERE item_id = ? ORDER BY pos`, itemID)
 }
 
 // SetVariants replaces the choices for an item.
@@ -99,10 +110,12 @@ func (t *Tx) SetVariants(itemID int64, vs []Variant) error {
 	}
 	for pos, v := range vs {
 		price, currency := amount(v.Price)
+		listed, listedCurrency := amount(v.Listed)
 		// A shop that lists the same choice twice gets it once.
-		err := t.exec(`INSERT INTO variants (item_id, variant_id, pos, name, url, image_id, price, currency, vat_included, stock, ean, mpn)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
-			itemID, v.ID, pos, v.Name, v.URL, refTo(v.ImageID), price, currency, v.VATIncluded, v.Stock, v.EAN, v.MPN)
+		err := t.exec(`INSERT INTO variants (item_id, pos, `+variantColumns+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING`,
+			itemID, pos, v.ID, v.OfferID, at(v.ReadAt), v.Name, v.URL, refTo(v.ImageID), price, currency, v.VATIncluded, v.VATConverted,
+			listed, listedCurrency, pricesTo(v.QuantityPrices), v.Stock, v.EAN, v.MPN)
 		if err != nil {
 			return err
 		}

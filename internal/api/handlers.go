@@ -59,6 +59,8 @@ func (s *Server) signOut(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	http.SetCookie(w, cookie)
+	// The pictures in the browser's cache show what is on the list.
+	w.Header().Set("Clear-Site-Data", `"cache"`)
 	return done(w)
 }
 
@@ -253,17 +255,23 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
-		ShopID string     `json:"shopId"`
-		Group  shop.Group `json:"group"`
-		Lines  []struct {
-			ItemID  int64 `json:"itemId"`
-			OfferID int64 `json:"offerId"`
+		ShopID      string     `json:"shopId"`
+		Group       shop.Group `json:"group"`
+		ShippingDKK *int64     `json:"shippingDkk"`
+		Lines       []struct {
+			ItemID   int64 `json:"itemId"`
+			OfferID  int64 `json:"offerId"`
+			Quantity int64 `json:"quantity"`
+			UnitDKK  int64 `json:"unitDkk"`
 		} `json:"lines"`
 	}
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
-	order := app.Order{ShopID: in.ShopID, Group: in.Group}
+	if in.ShippingDKK == nil {
+		return &app.Error{Code: app.CodeInvalid, Message: "The order needs shippingDkk."}
+	}
+	order := app.Order{ShopID: in.ShopID, Group: in.Group, ShippingDKK: *in.ShippingDKK}
 	for _, l := range in.Lines {
 		order.Lines = append(order.Lines, app.OrderLine(l))
 	}

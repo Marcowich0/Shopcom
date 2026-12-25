@@ -3,6 +3,7 @@ import { useLocation } from 'react-router'
 import { signIn } from '../api/actions.ts'
 import { signedIn } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
+import { keepFocus } from '../lib/focus.ts'
 import { findLink, hostOf } from '../lib/link.ts'
 import { ConnectionBanner, Note } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
@@ -16,11 +17,15 @@ export function LoginScreen({ expired }: { expired: boolean }) {
   const [busy, setBusy] = useState(false)
   const [wait, setWait] = useState(0)
   const form = useRef<HTMLFormElement>(null)
+  // The first input is only there for password managers.
+  const field = () => form.current?.querySelector<HTMLInputElement>('[type=password]')
   const { pathname, search } = useLocation()
   const shared = pathname === '/share' ? sharedLink(search) : null
 
   useEffect(() => {
     document.title = 'Sign in – Shopcom'
+    // On a phone, the keyboard would hide the half of the page that says why.
+    if (matchMedia('(pointer: fine)').matches) form.current?.querySelector<HTMLElement>('[type=password]')?.focus()
   }, [])
 
   // Counts down after too many attempts.
@@ -35,7 +40,7 @@ export function LoginScreen({ expired }: { expired: boolean }) {
     if (wait > 0) return
     if (!password) {
       setError('Type your password.')
-      form.current?.querySelector('input')?.focus()
+      field()?.focus()
       return
     }
     setBusy(true)
@@ -43,11 +48,12 @@ export function LoginScreen({ expired }: { expired: boolean }) {
     try {
       await signIn(password)
       signedIn()
+      keepFocus()
     } catch (cause) {
       setBusy(false)
       setError((cause as Error).message)
       if (cause instanceof ApiError && cause.code === 'rate_limited') setWait(cause.retryAfter ?? 30)
-      else form.current?.querySelector('input')?.select()
+      else field()?.select()
     }
   }
 

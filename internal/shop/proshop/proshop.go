@@ -9,7 +9,8 @@
 // The page states the cheapest shipping for a private customer ("Billigste fragt
 // (privatkunde)"), which JSON-LD repeats. The shop does not publish its fees for home
 // delivery or a limit for free shipping: its terms say that both depend on the weight
-// and size of the product. There is therefore no DefaultShipping.
+// and size of the product. There is therefore no DefaultShipping, and
+// Product.ShippingUncertain is set.
 package proshop
 
 import (
@@ -24,6 +25,7 @@ import (
 
 	"github.com/Marcowich0/Shopcom/internal/extract"
 	"github.com/Marcowich0/Shopcom/internal/fetch"
+	"github.com/Marcowich0/Shopcom/internal/match"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/shop/lookup"
 )
@@ -83,6 +85,12 @@ func (c *Connector) Read(ctx context.Context, u *url.URL) (shop.Product, error) 
 	}
 	p, err := page.ShopProduct()
 	p.ShopID, p.FetchedAt = ID, time.Now()
+	p.ShippingUncertain = p.Shipping != nil
+	// A used product has the barcode and part number of the new one, so its name must
+	// tell them apart. Package match looks for that.
+	if strings.HasSuffix(id, "d") && !match.Used(p.Name) {
+		p.Name = "Used: " + p.Name
+	}
 	if link, e := url.Parse(p.URL); e != nil || productID(link) != id {
 		p.URL = site + res.URL.EscapedPath()
 	}
