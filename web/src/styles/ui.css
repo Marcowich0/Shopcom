@@ -249,6 +249,7 @@ textarea.input {
 
 .segmented {
   display: inline-flex;
+  flex-wrap: wrap;
   padding: 3px;
   border-radius: calc(var(--radius-control) + 2px);
   background: var(--sunken);

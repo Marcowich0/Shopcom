@@ -155,3 +155,24 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await look('an address that does not exist')
   })
 }
+
+for (const { name, width, text } of [
+  { name: 'a narrow window', width: 320, text: '100%' },
+  { name: 'text at twice the size', width: 390, text: '200%' },
+]) {
+  test(`every screen fits ${name}`, async ({ page, api }) => {
+    await api.signIn()
+    const { id } = await api.add(links.card)
+    await api.add(links.cable)
+    await api.add(links.soldOut)
+    await page.setViewportSize({ width, height: 700 })
+    for (const path of ['/', '/plan', `/items/${id}`, '/history', '/settings']) {
+      await page.goto(path)
+      await expect(page.locator('main h1')).toBeVisible()
+      await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
+      await page.evaluate((size) => (document.documentElement.style.fontSize = size), text)
+      const wider = () => page.evaluate((w) => document.documentElement.scrollWidth - w, width)
+      await expect.soft.poll(wider, { message: `pixels that ${path} is too wide` }).toBeLessThanOrEqual(0)
+    }
+  })
+}

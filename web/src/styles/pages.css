@@ -199,6 +199,7 @@
 .version {
   font-size: var(--text-s);
   color: var(--ink-3);
+  overflow-wrap: anywhere;
 }
 
 .steps-title {
