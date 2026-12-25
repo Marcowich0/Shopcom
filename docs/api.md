@@ -167,3 +167,26 @@ type Purchase = {
   itemsDkk: number; shippingDkk: number; totalDkk: number; canUndo: boolean
 }
 ```
+
+## Settled after review
+
+These extend the types above; server and web app both follow them.
+
+- `variant: string | null` is also on `ItemSummary`, `PlanLine` and purchase lines, and
+  is shown under the name wherever the item is named.
+- `Offer.original` is always the price exactly as the shop lists it.
+  `Offer.vat: 'included' | 'added' | 'converted'` says what Shopcom did to it:
+  `converted` means another country's VAT was replaced by Danish VAT (Bambu Lab).
+  `vatAdded` stays and equals `vat === 'added'`.
+- `Offer.quantityPrices: { from: number; priceDkk: number }[]` holds the shop's
+  quantity discounts (empty when none). `best.priceDkk` and `PlanLine.unitDkk` are the unit
+  price at the item's quantity. A manual price ignores them.
+- `PlanOrder.shippingEstimate` is also true when the page states only the cheapest
+  delivery without saying it is home delivery.
+- `POST /purchases` carries what was on screen: `lines: [{ itemId, offerId, quantity,
+  unitDkk }]` and `shippingDkk`. If any of it no longer matches the plan, the answer is
+  409 `conflict` and nothing is recorded; the web app then shows the new plan.
+- `GET /images/{id}` answers 503 with `Retry-After` while the picture is still being
+  fetched, and 404 only when it cannot be had.
+- `POST /items/{id}/offers` refuses a shop from another group than the item's.
+- A refused API key is recorded as the shop's `lastError`.
