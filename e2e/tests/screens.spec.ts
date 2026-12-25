@@ -166,9 +166,16 @@ for (const { name, width, text } of [
     await api.add(links.cable)
     await api.add(links.soldOut)
     await page.setViewportSize({ width, height: 700 })
-    for (const path of ['/', '/plan', `/items/${id}`, '/history', '/settings']) {
+    const main = page.getByRole('main')
+    for (const [path, loaded] of [
+      ['/', row(page, /SanDisk/)],
+      ['/plan', page.getByRole('article').first()],
+      [`/items/${id}`, page.locator('#prices').getByRole('listitem').first()],
+      ['/history', main.getByRole('link').first()],
+      ['/settings', row(page, /Computersalg/)],
+    ] as const) {
       await page.goto(path)
-      await expect(page.locator('main h1')).toBeVisible()
+      await expect(loaded).toBeVisible()
       await expect(page.locator('[aria-busy="true"]')).toHaveCount(0)
       await page.evaluate((size) => (document.documentElement.style.fontSize = size), text)
       const wider = () => page.evaluate((w) => document.documentElement.scrollWidth - w, width)

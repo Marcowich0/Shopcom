@@ -54,8 +54,10 @@ test('moves an order to the history, and back again', async ({ page }) => {
 
   await test.step('undo from the history', async () => {
     await page.goto('/history')
+    const undone = page.waitForResponse((response) => response.request().method() === 'DELETE')
     await order(page, 'Computersalg').getByRole('button', { name: /undo/i }).click()
     await expect(order(page, 'Computersalg')).toBeHidden()
+    expect((await undone).ok()).toBe(true)
     await page.goto('/')
     await expect(row(page, /SanDisk/)).toBeVisible()
     await expect(row(page, /Tapo/)).toBeVisible()
@@ -112,4 +114,19 @@ test('counts the quantity, and leaves out what is for later or sold out', async 
   await expect(kr(order(page, 'Power'), '297,00')).toBeVisible()
   await expect(page.getByRole('article')).toHaveCount(1)
   await expect(row(page, /Raspberry Pi 5/)).toContainText(/out of stock/i)
+})
+
+test('keeps a change when the page is left right after it', async ({ page, api }) => {
+  await page.goto('/plan')
+  await order(page, 'Computersalg').getByRole('button', { name: /purchased/i }).click()
+  await expect(page.getByRole('button', { name: 'Undo', exact: true })).toBeVisible()
+  await page.goto('/history')
+  // The answer is held back, so the page is certain to be gone before it comes.
+  await page.context().route('**/api/purchases/*', async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    await route.continue()
+  })
+  await order(page, 'Computersalg').getByRole('button', { name: /undo/i }).click()
+  await page.goto('about:blank')
+  await expect.poll(async () => (await api.items()).some((item) => /SanDisk/.test(item.name))).toBe(true)
 })

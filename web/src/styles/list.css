@@ -171,7 +171,7 @@
   }
 
   .plan-tag .tag-total {
-    font-size: 2rem;
+    font-size: min(2rem, 10.5vw);
   }
 
   .tag-facts {
