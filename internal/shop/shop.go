@@ -155,3 +155,15 @@ func (r *Registry) Searchers() []Searcher {
 	}
 	return out
 }
+
+// MinorDigits returns how many decimals the minor unit of an ISO 4217 currency has:
+// 2 for DKK and EUR, 0 for JPY, 3 for KWD.
+func MinorDigits(currency string) int {
+	switch currency {
+	case "BIF", "CLP", "DJF", "GNF", "ISK", "JPY", "KMF", "KRW", "PYG", "RWF", "UGX", "UYI", "VND", "VUV", "XAF", "XOF", "XPF":
+		return 0
+	case "BHD", "IQD", "JOD", "KWD", "LYD", "OMR", "TND":
+		return 3
+	}
+	return 2
+}
