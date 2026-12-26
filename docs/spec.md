@@ -131,8 +131,10 @@ The links:
 
 ## Screens
 
-- **List:** all items with image, best price, shop, priority, project and buyer, and a
-  filter for the last two. Add field on top.
+- **List:** all items with image, best price, shop, priority and buyer, and an add field
+  on top. Buy now and Later are each divided by project, with a subtotal, and can be
+  filtered by project and buyer. Whatever can be done with an item as a whole, such as
+  moving, labelling, editing and deleting it, can be done from its row.
 - **Item:** prices per shop, matches to confirm, notes and a simple price history.
 - **Buying plan:** one card per shop with items, shipping and total, links, and the
   Purchased button, for Personal and Company apart. Shows the saving compared with other

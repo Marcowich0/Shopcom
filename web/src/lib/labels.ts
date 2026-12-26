@@ -1,4 +1,4 @@
-import type { Buyer, ProjectRef } from '../api/types.ts'
+import type { Buyer, ItemSummary, ProjectRef } from '../api/types.ts'
 
 // An item has two labels: the project it is for, and who buys it.
 
@@ -37,3 +37,28 @@ export const inProject = (project: ProjectRef | null, filter: LabelFilter) =>
 export const ofBuyer = (buyer: Buyer, filter: LabelFilter) => filter.buyer === null || buyer === filter.buyer
 
 export const byName = (a: ProjectRef, b: ProjectRef) => a.name.localeCompare(b.name, 'da', { numeric: true })
+
+/** What the items cost at their best price now, before shipping. */
+export function subtotal(items: Pick<ItemSummary, 'best' | 'quantity'>[]): { dkk: number; unpriced: number } {
+  let dkk = 0
+  let unpriced = 0
+  for (const { best, quantity } of items) {
+    if (best) dkk += best.priceDkk * quantity
+    else unpriced++
+  }
+  return { dkk, unpriced }
+}
+
+/** The items of each project, by name, and last those without one. Their order stays. */
+export function byProject<T extends { project: ProjectRef | null }>(items: T[]): { project: ProjectRef | null; items: T[] }[] {
+  const groups = new Map<number | null, { project: ProjectRef | null; items: T[] }>()
+  for (const item of items) {
+    const id = item.project?.id ?? null
+    const group = groups.get(id)
+    if (group) group.items.push(item)
+    else groups.set(id, { project: item.project, items: [item] })
+  }
+  return [...groups.values()].toSorted((a, b) =>
+    a.project && b.project ? byName(a.project, b.project) : Number(!a.project) - Number(!b.project),
+  )
+}

@@ -49,6 +49,9 @@ How the code is put together, and the decisions made where the spec left room.
   on each has its own answers. A page that several items show is read once per refresh. In
   the plan, items for the same product and buyer count as one, so that they reach a quantity
   discount together and are ordered at one shop; each still has its own line.
+- **Subtotals in the list** are best price times quantity, before shipping, and say how many
+  items have no price. The buying plan can come out differently, since it sometimes pays more
+  for an item to save on shipping. While nothing has a project, the list is not divided.
 - **Deleting a project** leaves its items and purchases without one.
 - **Priority** is `now` or `later`. An item is `active` or `purchased`.
 - **Groups.** `compare` items take part in the plan. `bambulab` and `aliexpress`

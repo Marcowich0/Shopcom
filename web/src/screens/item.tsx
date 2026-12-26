@@ -1,21 +1,21 @@
 import { useEffect, useState } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router'
-import { changeItem, deleteItem, refreshItem, searchShops } from '../api/actions.ts'
+import { changeItem, refreshItem, searchShops } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type { Item, ItemsResponse, ItemSummary, Priority, SearchedShop } from '../api/types.ts'
 import { useBusy } from '../lib/busy.ts'
 import { chooseLabels } from '../lib/labelling.ts'
-import { count, itemTitle, keepUnits, variantText } from '../lib/format.ts'
+import { count, keepUnits } from '../lib/format.ts'
 import { Empty, LoadError, Loading, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
-import { ConfirmDialog } from '../ui/dialog.tsx'
 import { Segmented, Stepper } from '../ui/field.tsx'
 import { Icon } from '../ui/icons.tsx'
-import { toast, toastError } from '../ui/toast.ts'
+import { toastError } from '../ui/toast.ts'
 import { EditItemDialog, Notes } from './item-details.tsx'
 import { LabelsButton } from './labels.tsx'
 import { addAgain } from './added.ts'
+import { DeleteItemDialog } from './delete-item.tsx'
 import { Matches } from './item-matches.tsx'
 import { Prices } from './item-prices.tsx'
 import { VariantDialog } from './item-variants.tsx'
@@ -119,16 +119,6 @@ function ItemHead({
   const navigate = useNavigate()
 
   const change = (patch: Parameters<typeof changeItem>[1]) => void changeItem(item.id, patch).catch(toastError)
-  const remove = async () => {
-    setDialog(null)
-    void navigate('/')
-    try {
-      await deleteItem(item.id)
-      toast(`Removed ${itemTitle(item)}.`)
-    } catch (error) {
-      toastError(error)
-    }
-  }
 
   return (
     <header className="item-head">
@@ -205,14 +195,7 @@ function ItemHead({
       </div>
       {dialog === 'edit' && full && <EditItemDialog item={full} onClose={() => setDialog(null)} />}
       {dialog === 'delete' && (
-        <ConfirmDialog
-          title="Delete this item?"
-          confirm="Delete"
-          onConfirm={() => void remove()}
-          onClose={() => setDialog(null)}
-        >
-          {item.variant ? `${item.name}, ${variantText(item.variant)},` : item.name} is removed from the list, with its prices, notes and price history. This can't be undone.
-        </ConfirmDialog>
+        <DeleteItemDialog item={item} onDelete={() => void navigate('/')} onClose={() => setDialog(null)} />
       )}
     </header>
   )

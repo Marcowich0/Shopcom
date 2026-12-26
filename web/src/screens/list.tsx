@@ -1,26 +1,30 @@
 import { type FormEvent, useId, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
-import { changeItem, refreshAll } from '../api/actions.ts'
+import { changeItem, refreshAll, refreshItem } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
-import type { ItemsResponse, ItemSummary, Refresh } from '../api/types.ts'
+import type { Item, ItemsResponse, ItemSummary, Refresh } from '../api/types.ts'
 import { type Adding, addLink, dismissAdding, useAdding } from '../lib/adding.ts'
 import { useConnection } from '../lib/connection.ts'
-import { keepFocus, sameInNextRow } from '../lib/focus.ts'
+import { keepFocus } from '../lib/focus.ts'
 import { count, formatDkk, formatWhen, itemTitle, keepUnits } from '../lib/format.ts'
 import { chooseLabels } from '../lib/labelling.ts'
 import { useLabelFilter } from '../lib/filter.ts'
-import { inProject, isFiltering, type LabelFilter, noFilter, ofBuyer } from '../lib/labels.ts'
+import { byProject, inProject, isFiltering, type LabelFilter, noFilter, ofBuyer, subtotal } from '../lib/labels.ts'
 import { findLink, hostOf } from '../lib/link.ts'
 import { matchesSearch } from '../lib/variants.ts'
 import { Empty, LoadError, Loading, PageHead, Price, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button, IconButton } from '../ui/button.tsx'
+import { Dialog } from '../ui/dialog.tsx'
 import { Stepper, TextInput } from '../ui/field.tsx'
 import { Icon } from '../ui/icons.tsx'
+import { Menu } from '../ui/menu.tsx'
 import { toast, toastError } from '../ui/toast.ts'
-import { toastAdded } from './added.ts'
+import { addAgain, toastAdded } from './added.ts'
+import { DeleteItemDialog } from './delete-item.tsx'
 import { HandForm } from './hand-form.tsx'
-import { FilterFields, LabelsButton } from './labels.tsx'
+import { EditItemDialog } from './item-details.tsx'
+import { CompanyMark, FilterFields, LabelsButton } from './labels.tsx'
 import { PlanTag } from './plan-tag.tsx'
 
 export function ListScreen() {
@@ -258,6 +262,7 @@ function Items({
   const now = found.filter((item) => item.priority === 'now')
   const later = found.filter((item) => item.priority === 'later')
   const searching = wanted !== '' || filtering
+  const grouped = items.some((item) => item.project)
 
   return (
     <>
@@ -299,23 +304,42 @@ function Items({
         </div>
       )}
       {(!searching || now.length > 0) && (
-        <Section title="Buy now" items={now} empty="Nothing to buy right now. Move something up from Later." />
+        <Section title="Buy now" items={now} grouped={grouped} empty="Nothing to buy right now. Move something up from Later." />
       )}
       {(!searching || later.length > 0) && (
-        <Section title="Later" items={later} empty="Things you need, but not yet. They stay out of the buying plan." />
+        <Section title="Later" items={later} grouped={grouped} empty="Things you need, but not yet. They stay out of the buying plan." />
       )}
     </>
   )
 }
 
-function Section({ title, items, empty }: { title: string; items: ItemSummary[]; empty: string }) {
+function Section({
+  title,
+  items,
+  grouped,
+  empty,
+}: {
+  title: string
+  items: ItemSummary[]
+  grouped: boolean
+  empty: string
+}) {
   return (
     <section className="list-section">
-      <h2>
-        {title} <span className="count">{items.length}</span>
-      </h2>
+      <header className="list-head">
+        <h2>
+          {title} <span className="count">{items.length}</span>
+        </h2>
+        {items.length > 0 && <Subtotal items={items} label="Before shipping" />}
+      </header>
       {items.length === 0 ? (
         <p className="list-empty">{empty}</p>
+      ) : grouped ? (
+        <div className="list-groups">
+          {byProject(items).map((group) => (
+            <ProjectGroup key={group.project?.id ?? 'none'} name={group.project?.name ?? null} items={group.items} />
+          ))}
+        </div>
       ) : (
         <ul className="sheet">
           {items.map((item) => (
@@ -327,16 +351,61 @@ function Section({ title, items, empty }: { title: string; items: ItemSummary[];
   )
 }
 
+function ProjectGroup({ name, items }: { name: string | null; items: ItemSummary[] }) {
+  const title = useId()
+  return (
+    <div className="sheet list-group">
+      <header className="list-group-head">
+        <h3 id={title}>
+          {name ?? 'No project'} <span className="count">{items.length}</span>
+        </h3>
+        <Subtotal items={items} label="Subtotal" />
+      </header>
+      <ul aria-labelledby={title}>
+        {items.map((item) => (
+          <ItemRow key={item.id} item={item} />
+        ))}
+      </ul>
+    </div>
+  )
+}
+
+function Subtotal({ items, label }: { items: ItemSummary[]; label: string }) {
+  const { dkk, unpriced } = subtotal(items)
+  return (
+    <p className="subtotal">
+      {unpriced < items.length && (
+        <span>
+          {label} <Price dkk={dkk} />
+        </span>
+      )}
+      {unpriced > 0 && <span>{unpriced} without a price</span>}
+    </p>
+  )
+}
+
+/** The name of the item after this one, or before it, wherever that is on the page. */
+function nameInNextRow(row: HTMLElement | null): HTMLElement | null {
+  const rows = [...document.querySelectorAll('.item-row')]
+  const at = row ? rows.indexOf(row) : -1
+  const other = at < 0 ? undefined : (rows[at + 1] ?? rows[at - 1])
+  return other?.querySelector<HTMLElement>('.item-name') ?? null
+}
+
 function ItemRow({ item }: { item: ItemSummary }) {
   const { id, name, best, quantity, priority } = item
+  const row = useRef<HTMLLIElement>(null)
   const [counting, setCounting] = useState(false)
+  const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const stepper = useId()
   const change = (patch: Parameters<typeof changeItem>[1]) => changeItem(id, patch)
   const page = { to: `/items/${id}`, state: { fromList: true } }
   const other = priority === 'now' ? 'Later' : 'Buy now'
 
   const move = async (button: HTMLElement) => {
-    keepFocus(sameInNextRow(button))
+    // Going on with the same button makes it quick to move several.
+    const next = nameInNextRow(row.current)?.closest('.item-row')
+    keepFocus(next?.querySelector(button.matches('.item-move') ? '.item-move' : '.item-more button'))
     try {
       await change({ priority: priority === 'now' ? 'later' : 'now' })
       toast(`Moved ${itemTitle(item)} to ${other}.`, {
@@ -346,9 +415,17 @@ function ItemRow({ item }: { item: ItemSummary }) {
       toastError(error)
     }
   }
+  const refresh = async () => {
+    try {
+      await refreshItem(id)
+    } catch (error) {
+      toastError(error)
+    }
+  }
+  const moveIcon = priority === 'now' ? 'lower' : 'raise'
 
   return (
-    <li className="item-row">
+    <li className="item-row" ref={row} data-item={id}>
       <Link {...page} tabIndex={-1} aria-hidden="true" className="item-image">
         <ProductImage src={item.imageUrl} size="row" />
       </Link>
@@ -357,7 +434,16 @@ function ItemRow({ item }: { item: ItemSummary }) {
           {keepUnits(name)}
         </Link>
         <Variant of={item.variant} />
-        <LabelsButton project={item.project} buyer={item.buyer} name={name} onClick={() => chooseLabels(id)} />
+        {/* The project of the others is the heading above them. */}
+        {item.project ? (
+          item.buyer === 'company' && (
+            <p className="labels">
+              <CompanyMark buyer={item.buyer} />
+            </p>
+          )
+        ) : (
+          <LabelsButton project={null} buyer={item.buyer} name={name} onClick={() => chooseLabels(id)} />
+        )}
       </div>
       <div className="item-price">
         {best ? (
@@ -392,19 +478,71 @@ function ItemRow({ item }: { item: ItemSummary }) {
           onChange={(next) => void change({ quantity: next }).catch(toastError)}
         />
       </div>
-      <Button
-        look="quiet"
-        size="small"
-        className="item-move"
-        writes
-        icon={priority === 'now' ? 'lower' : 'raise'}
-        title={`Move to ${other}`}
-        onClick={(event) => void move(event.currentTarget)}
-      >
-        Move to {other}
-        <span className="hidden">: {name}</span>
-      </Button>
+      {/* The menu has all actions. Those used most stand beside it where there is room. */}
+      <div className="item-actions">
+        <IconButton
+          icon={moveIcon}
+          className="item-move"
+          label={`Move to ${other}: ${name}`}
+          title={`Move to ${other}`}
+          writes
+          onClick={(event) => void move(event.currentTarget)}
+        />
+        <IconButton
+          icon="project"
+          className="item-wide"
+          label={`Project and buyer of ${name}`}
+          title="Project and buyer"
+          onClick={() => chooseLabels(id)}
+        />
+        <IconButton
+          icon="trash"
+          className="item-wide"
+          label={`Delete ${name}`}
+          title="Delete"
+          writes
+          onClick={() => setDialog('delete')}
+        />
+        <Menu
+          className="item-more"
+          label={`More for ${name}`}
+          actions={[
+            { label: `Move to ${other}`, icon: moveIcon, run: (button) => void move(button) },
+            { label: 'Project and buyer', icon: 'project', run: () => chooseLabels(id) },
+            { label: 'Edit details', icon: 'edit', run: () => setDialog('edit') },
+            { label: 'Refresh prices', icon: 'refresh', run: () => void refresh() },
+            { label: 'Add again', icon: 'copy', run: () => void addAgain(item) },
+            { label: 'Delete', icon: 'trash', danger: true, run: () => setDialog('delete') },
+          ]}
+        />
+      </div>
+      {dialog === 'edit' && <EditDialog id={id} onClose={() => setDialog(null)} />}
+      {dialog === 'delete' && (
+        <DeleteItemDialog
+          item={item}
+          onDelete={() => keepFocus(nameInNextRow(row.current))}
+          onClose={() => setDialog(null)}
+        />
+      )}
     </li>
+  )
+}
+
+/** The list does not have every detail of an item, so those are asked for first. */
+function EditDialog({ id, onClose }: { id: number; onClose: () => void }) {
+  const key = `/items/${id}`
+  const { data, error } = useData<Item>(key)
+  if (data) return <EditItemDialog item={data} onClose={onClose} />
+  return (
+    <Dialog title="Edit details" onClose={onClose}>
+      {error ? (
+        <LoadError error={error} retry={() => void store.fetch(key)} what="this item" />
+      ) : (
+        <Loading label="the item">
+          <Skeleton width="100%" height={180} />
+        </Loading>
+      )}
+    </Dialog>
   )
 }
 

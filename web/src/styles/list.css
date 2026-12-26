@@ -3,6 +3,10 @@
   grid-template-columns: minmax(0, 1fr);
 }
 
+.list-main {
+  container: list / inline-size;
+}
+
 .refresh {
   display: flex;
   align-items: center;
@@ -215,8 +219,53 @@
   margin-bottom: var(--s8);
 }
 
-.list-section > h2 {
+.list-head,
+.list-group-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0 var(--s4);
+}
+
+.list-head {
   margin-bottom: var(--s3);
+}
+
+.subtotal {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--s3);
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.subtotal .price {
+  margin-left: var(--s1);
+  font-size: var(--text-m);
+  font-weight: var(--bold);
+  color: var(--ink);
+}
+
+/* The items of one project */
+
+.list-groups {
+  display: grid;
+  gap: var(--s4);
+}
+
+.list-group-head {
+  padding: var(--s2) var(--s4) var(--s2) var(--s3);
+  border-bottom: 1px solid var(--line);
+  border-radius: calc(var(--radius-sheet) - 1px) calc(var(--radius-sheet) - 1px) 0 0;
+  background: var(--sunken);
+}
+
+.list-group-head h3 {
+  min-width: 0;
+  font-size: var(--text-m);
+  font-weight: var(--bold);
+  overflow-wrap: anywhere;
 }
 
 .list-empty {
@@ -253,16 +302,19 @@
 }
 
 /*
- * Phone: picture, what it is, and two buttons above each other. A name, a variant, a price
- * and something to do fit in about 100 px.
+ * How a row looks depends on the width of the list and not of the window, since the plan
+ * stands beside it on a computer.
+ *
+ * Narrow: picture, what it is, and the quantity above the actions. A name, a variant, a
+ * price and something to do fit in about 100 px.
  */
 .item-row {
   display: grid;
   grid-template:
-    'image text side' auto
-    'image price side' auto
-    'image status side' 1fr
-    'stepper stepper stepper' auto / 56px minmax(0, 1fr) 44px;
+    'image text text side' auto
+    'image price actions side' auto
+    'image status actions side' 1fr
+    'stepper stepper stepper stepper' auto / 56px minmax(0, 1fr) 32px 44px;
   gap: 0 var(--s3);
   align-items: start;
   padding: 6px var(--s1) 6px var(--s3);
@@ -391,41 +443,45 @@
   display: flex;
 }
 
-.item-move.button {
-  grid-area: side;
+.item-actions {
+  grid-row: 2 / span 2;
+  grid-column: actions / side;
+  display: flex;
   align-self: end;
-  color: var(--ink-2);
+  justify-content: flex-end;
 }
 
-@media (max-width: 51.99rem) {
-  /* The arrow says it. The words stay for screen readers. */
-  .item-move.button {
-    position: relative;
-    width: 44px;
-    padding: 0;
+.item-wide {
+  display: none;
+}
+
+@container list (width < 22rem) {
+  /* The menu has it too, and a long price needs the room. */
+  .item-move {
+    display: none;
   }
 
-  .item-move > span {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
+  .item-row {
+    grid-template-columns: 56px minmax(0, 1fr) 0 44px;
+  }
+
+  .item-text {
+    margin-right: var(--s3);
   }
 }
 
-@media (max-width: 39.99rem) {
+@container list (width < 40rem) {
   .item-status[data-minor] {
     display: none;
   }
 }
 
-/* A small tablet has room for the stepper itself. */
-@media (min-width: 40rem) {
+/* Wider, there is room for the stepper itself. */
+@container list (width >= 40rem) {
   .item-row {
     grid-template:
-      'image text stepper move price' auto
-      'image status stepper move price' auto / 56px minmax(0, 1fr) auto auto 7.5rem;
+      'image text stepper actions price' auto
+      'image status stepper actions price' auto / 56px minmax(0, 1fr) auto auto 7.5rem;
     align-items: center;
     gap: 0 var(--s4);
     padding: var(--s3) var(--s4) var(--s3) var(--s3);
@@ -446,9 +502,14 @@
     align-self: center;
   }
 
-  .item-move.button {
-    grid-area: move;
+  .item-actions {
+    grid-area: actions;
     align-self: center;
+  }
+
+  .item-actions .icon-button {
+    width: 40px;
+    height: 40px;
   }
 
   .item-row > .item-status,
@@ -475,10 +536,13 @@
   }
 }
 
-@media (min-width: 52rem) {
-  .item-move.button {
-    justify-content: flex-start;
-    width: 9.25rem;
+@container list (width >= 48rem) {
+  .item-wide {
+    display: grid;
+  }
+
+  .item-row {
+    column-gap: var(--s3);
   }
 }
 

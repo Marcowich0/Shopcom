@@ -4,6 +4,7 @@ import { useData } from '../api/cache.ts'
 import type { Buyer, ItemsResponse, ProjectRef } from '../api/types.ts'
 import { chooseLabels, useLabelling } from '../lib/labelling.ts'
 import { buyerNames, type LabelFilter, type Labels } from '../lib/labels.ts'
+import { keepFocus } from '../lib/focus.ts'
 import { useProjects } from '../lib/projects.ts'
 import { itemTitle } from '../lib/format.ts'
 import { Note } from '../ui/bits.tsx'
@@ -48,10 +49,8 @@ export function LabelsButton({
 }) {
   return (
     <button type="button" className="labels labels-button" onClick={onClick}>
-      <Icon name="project" size={16} />
-      <span className="label-project" data-none={!project || undefined}>
-        {project ? project.name : 'No project'}
-      </span>
+      <Icon name={project ? 'project' : 'plus'} size={16} />
+      <span className="label-project">{project ? project.name : 'Add project'}</span>
       <CompanyMark buyer={buyer} />
       <span className="hidden">
         : change the project{buyer && ' or buyer'} of {name}
@@ -177,7 +176,11 @@ export function Labelling() {
       title="Project and buyer"
       name={itemTitle(item)}
       labels={{ project, buyer }}
-      onSave={(chosen) => labelItem(item.id, { project, buyer, ...chosen })}
+      onSave={async (chosen) => {
+        await labelItem(item.id, { project, buyer, ...chosen })
+        // In the list it may stand under another project now, as a new row.
+        keepFocus(document.querySelector(`[data-item="${item.id}"] .item-name`))
+      }}
       onClose={() => chooseLabels(null)}
     />
   )

@@ -721,6 +721,36 @@ html:has(dialog[open]) {
   --tabbar: env(safe-area-inset-bottom);
 }
 
+/* More actions, behind a button */
+
+.menu {
+  position: fixed;
+  inset: auto;
+  min-width: 13rem;
+  max-width: calc(100vw - 8px);
+  max-height: calc(100dvh - 8px);
+  margin: 0;
+  padding: var(--s1);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sheet);
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: var(--float);
+}
+
+.menu:popover-open {
+  display: grid;
+}
+
+.menu .button {
+  justify-content: flex-start;
+  gap: var(--s3);
+}
+
+.menu .button[data-danger] {
+  color: var(--bad);
+}
+
 /* Messages */
 
 .toaster {
@@ -846,10 +876,6 @@ html:has(dialog[open]) {
 .label-project {
   min-width: 0;
   overflow-wrap: anywhere;
-}
-
-.label-project[data-none] {
-  color: var(--ink-3);
 }
 
 .company-mark {

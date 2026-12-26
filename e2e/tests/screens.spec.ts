@@ -1,6 +1,6 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { expect, links, quantityOf, row, screen, test } from './shopcom.ts'
+import { choose, expect, links, quantityOf, row, screen, test } from './shopcom.ts'
 
 /** Whether the page is painted dark, whatever the way it is done. */
 const isDark = (page: Page) =>
@@ -104,7 +104,11 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await look('the form for adding by hand, with errors')
     await close()
 
-    await row(page, /SanDisk/).getByRole('button', { name: /change the project/i }).click()
+    await row(page, /SanDisk/).getByRole('button', { name: /^more/i }).click()
+    await expect(page.getByRole('menu')).toBeVisible()
+    await look('the menu of an item')
+    await page.keyboard.press('Escape')
+    await choose(row(page, /SanDisk/), /project/i)
     await expect(dialog).toBeVisible()
     await look('the form for project and buyer')
     await close()

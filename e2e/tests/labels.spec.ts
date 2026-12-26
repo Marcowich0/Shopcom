@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import { expect, kr, links, order, row, screen, test } from './shopcom.ts'
+import { choose, expect, kr, links, order, project, row, screen, test } from './shopcom.ts'
 
 test.beforeEach(({ api }) => api.signIn())
 
@@ -10,7 +10,6 @@ test('gives an item a new project and a buyer, from its row', async ({ page, api
   await api.add(links.card)
   await page.goto('/')
   const card = row(page, /SanDisk/)
-  await expect(card).toContainText(/no project/i)
   await card.getByRole('button', { name: /change the project/i }).click()
 
   const form = page.getByRole('dialog')
@@ -18,12 +17,11 @@ test('gives an item a new project and a buyer, from its row', async ({ page, api
   await form.getByLabel(/new project/i).fill('Home server')
   await form.getByRole('button', { name: /save/i }).click()
   await expect(form).toBeHidden()
-  await expect(card).toContainText('Home server')
-  await expect(card).toContainText('Company')
+  await expect(row(project(page, 'Home server'), /SanDisk/)).toContainText('Company')
 
   await page.reload()
-  await expect(card).toContainText('Home server')
-  await card.getByRole('button', { name: /change the project/i }).click()
+  await expect(row(project(page, 'Home server'), /SanDisk/)).toBeVisible()
+  await choose(card, /project/i)
   await expect(form.getByRole('radio', { name: 'Home server' })).toBeChecked()
   await expect(form.getByRole('radio', { name: 'Company' })).toBeChecked()
 })
@@ -69,8 +67,8 @@ test('adds the same product again for the other buyer', async ({ page, api }) =>
 })
 
 test('shows only one project or buyer', async ({ page, api }) => {
-  const project = await api.addProject('Home server')
-  await api.change((await api.add(links.card)).id, { projectId: project })
+  const projectId = await api.addProject('Home server')
+  await api.change((await api.add(links.card)).id, { projectId })
   await api.change((await api.add(links.plug)).id, { buyer: 'company' })
   await page.goto('/')
   await expect(row(page, /Tapo/)).toBeVisible()
@@ -86,10 +84,10 @@ test('shows only one project or buyer', async ({ page, api }) => {
 })
 
 test('adds up what a project costs, also after a correction', async ({ page, api }) => {
-  const project = await api.addProject('Home server')
+  const projectId = await api.addProject('Home server')
   await api.addProject('Garden')
-  await api.change((await api.add(links.card)).id, { projectId: project, buyer: 'company' })
-  await api.change((await api.add(links.plug)).id, { projectId: project })
+  await api.change((await api.add(links.card)).id, { projectId, buyer: 'company' })
+  await api.change((await api.add(links.plug)).id, { projectId })
   await page.goto('/plan')
   await group(page, 'Company').getByRole('button', { name: /purchased/i }).click()
   await expect(group(page, 'Company')).toBeHidden()
@@ -116,13 +114,35 @@ test('adds up what a project costs, also after a correction', async ({ page, api
 })
 
 test('keeps the items of a project that is deleted', async ({ page, api }) => {
-  const project = await api.addProject('Home server')
-  await api.change((await api.add(links.card)).id, { projectId: project })
+  const projectId = await api.addProject('Home server')
+  await api.change((await api.add(links.card)).id, { projectId })
   await page.goto('/projects')
   await page.getByRole('button', { name: /delete home server/i }).click()
   await page.getByRole('dialog').getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(row(page, /Home server/)).toBeHidden()
 
   await goTo(page, /^list/i)
-  await expect(row(page, /SanDisk/)).toContainText(/no project/i)
+  await expect(row(page, /SanDisk/).getByRole('button', { name: /add project/i })).toBeVisible()
+})
+
+test('groups the list by project, with what each costs', async ({ page, api }) => {
+  const projectId = await api.addProject('Home server')
+  await api.change((await api.add(links.card)).id, { projectId, quantity: 2 })
+  await api.change((await api.add(links.cable)).id, { projectId })
+  await api.add(links.plug)
+  await api.add(links.camera)
+  await page.goto('/')
+
+  await expect(project(page, 'Home server').getByRole('listitem')).toHaveCount(2)
+  await expect(project(page, 'No project').getByRole('listitem')).toHaveCount(2)
+  const heading = (name: RegExp) => page.getByRole('main').locator('header').filter({ has: page.getByRole('heading', { name }) })
+  // 2 × 292 + 119, and 129 without the camera, which has no price.
+  await expect(kr(heading(/^Home server/), '703,00')).toBeVisible()
+  await expect(kr(heading(/^No project/), '129,00')).toBeVisible()
+  await expect(heading(/^No project/)).toContainText(/1 without a price/i)
+  await expect(kr(heading(/^Buy now/), '832,00')).toBeVisible()
+
+  await choose(row(page, /SanDisk/), /later/i)
+  await expect(kr(heading(/^Buy now/), '248,00')).toBeVisible()
+  await expect(project(page, 'Home server')).toHaveCount(2)
 })

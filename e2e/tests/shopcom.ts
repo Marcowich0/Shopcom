@@ -201,9 +201,19 @@ export const row = (page: Page | Locator, name: RegExp): Locator =>
 /** The buttons for the quantity of a row in the list. A phone shows them after a tap on the number. */
 export async function quantityOf(item: Locator): Promise<Locator> {
   const number = item.getByRole('button', { name: /^quantity/i })
+  await expect(item).toBeVisible()
   if (await number.isVisible()) await number.click()
   return item.getByRole('group', { name: /^quantity/i })
 }
+
+/** Chooses an action from the menu of a row in the list. */
+export async function choose(item: Locator, action: RegExp) {
+  await item.getByRole('button', { name: /^more/i }).click()
+  await item.getByRole('menuitem', { name: action }).click()
+}
+
+/** The items of one project in the list, or of no project. */
+export const project = (page: Page, name: string): Locator => page.getByRole('list', { name: new RegExp(`^${name}`) })
 
 /** The heading of the page, which says which screen this is. */
 export const screen = (page: Page, name: RegExp): Locator => page.getByRole('heading', { level: 1, name })
