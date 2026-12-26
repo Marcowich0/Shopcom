@@ -7,6 +7,7 @@ const paths = {
   history: 'M3 10a7 7 0 1 0 2.2-5.1L3 7M3 3.2V7h3.8M10 6.2V10l2.6 1.6',
   settings:
     'M3 6h7.5M14.5 6H17M3 14h2.5M9.5 14H17M12.5 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4M7.5 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4',
+  project: 'M2.8 5h4.9l1.8 2.1h7.7v8.4H2.8z',
   plus: 'M10 4v12M4 10h12',
   minus: 'M4 10h12',
   check: 'M4 10.5l4 4 8-9',

@@ -918,17 +918,19 @@ func TestBuyChecksTheOrder(t *testing.T) {
 		order Order
 		want  string
 	}{
-		"nothing":            {Order{"proshop", shop.GroupCompare, nil, 0}, CodeInvalid},
-		"an unknown shop":    {Order{"nowhere", shop.GroupCompare, []OrderLine{pro}, 4500}, CodeNotFound},
-		"another shop":       {Order{"proshop", shop.GroupCompare, []OrderLine{cs}, 4500}, CodeConflict},
-		"another group":      {Order{"proshop", shop.GroupBambuLab, []OrderLine{pro}, 4500}, CodeConflict},
-		"another item":       {Order{"proshop", shop.GroupCompare, []OrderLine{{other.ID, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
-		"twice":              {Order{"proshop", shop.GroupCompare, []OrderLine{pro, pro}, 4500}, CodeInvalid},
-		"an item that's not": {Order{"proshop", shop.GroupCompare, []OrderLine{pro, {999, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
-		"without a price":    {Order{"proshop", shop.GroupCompare, []OrderLine{pro, {other.ID, other.Offers[0].ID, 1, 0}}, 4500}, CodeConflict},
-		"another quantity":   {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 2, 35100}}, 4500}, CodeConflict},
-		"another price":      {Order{"proshop", shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 1, 35000}}, 4500}, CodeConflict},
-		"other shipping":     {Order{"proshop", shop.GroupCompare, []OrderLine{pro}, 0}, CodeConflict},
+		"nothing":            {Order{"proshop", store.Personal, shop.GroupCompare, nil, 0}, CodeInvalid},
+		"an unknown shop":    {Order{"nowhere", store.Personal, shop.GroupCompare, []OrderLine{pro}, 4500}, CodeNotFound},
+		"another shop":       {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{cs}, 4500}, CodeConflict},
+		"another buyer":      {Order{"proshop", store.Company, shop.GroupCompare, []OrderLine{pro}, 4500}, CodeConflict},
+		"no buyer":           {Order{"proshop", "", shop.GroupCompare, []OrderLine{pro}, 4500}, CodeConflict},
+		"another group":      {Order{"proshop", store.Personal, shop.GroupBambuLab, []OrderLine{pro}, 4500}, CodeConflict},
+		"another item":       {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{{other.ID, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
+		"twice":              {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{pro, pro}, 4500}, CodeInvalid},
+		"an item that's not": {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{pro, {999, pro.OfferID, 1, 35100}}, 4500}, CodeConflict},
+		"without a price":    {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{pro, {other.ID, other.Offers[0].ID, 1, 0}}, 4500}, CodeConflict},
+		"another quantity":   {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 2, 35100}}, 4500}, CodeConflict},
+		"another price":      {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{{i.ID, pro.OfferID, 1, 35000}}, 4500}, CodeConflict},
+		"other shipping":     {Order{"proshop", store.Personal, shop.GroupCompare, []OrderLine{pro}, 0}, CodeConflict},
 	} {
 		if _, err := w.Buy(t.Context(), c.order); code(err) != c.want {
 			t.Errorf("%s: %v", name, err)

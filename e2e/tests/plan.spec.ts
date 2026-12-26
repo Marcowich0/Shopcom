@@ -1,9 +1,4 @@
-import { type Page } from '@playwright/test'
-import { expect, kr, links, quantityOf, row, screen, test } from './shopcom.ts'
-
-/** The card of one shop in the plan or the history. */
-const order = (page: Page, shop: string) =>
-  page.getByRole('article').filter({ has: page.getByRole('heading', { name: shop, exact: true }) })
+import { expect, kr, links, order, quantityOf, row, screen, test } from './shopcom.ts'
 
 test.beforeEach(async ({ api }) => {
   await api.signIn()

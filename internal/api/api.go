@@ -85,6 +85,7 @@ func (s *Server) routes() []route {
 		{method: "POST", path: "/items/{id}/variant", handle: s.chooseVariant},
 		{method: "POST", path: "/items/{id}/search", handle: s.searchItem},
 		{method: "POST", path: "/items/{id}/refresh", handle: s.refreshItem},
+		{method: "POST", path: "/items/{id}/copy", handle: s.copyItem},
 		{method: "POST", path: "/items/{id}/offers", handle: s.addOffer},
 		{method: "PATCH", path: "/offers/{id}", handle: s.changeOffer},
 		{method: "DELETE", path: "/offers/{id}", handle: s.deleteOffer},
@@ -93,7 +94,13 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/plan", handle: s.plan},
 		{method: "POST", path: "/purchases", handle: s.buy},
 		{method: "GET", path: "/purchases", handle: s.purchases},
+		{method: "PATCH", path: "/purchases/{id}", handle: s.changePurchase},
 		{method: "DELETE", path: "/purchases/{id}", handle: s.undoPurchase},
+
+		{method: "GET", path: "/projects", handle: s.projects},
+		{method: "POST", path: "/projects", handle: s.addProject},
+		{method: "PATCH", path: "/projects/{id}", handle: s.renameProject},
+		{method: "DELETE", path: "/projects/{id}", handle: s.deleteProject},
 
 		{method: "GET", path: "/settings", handle: s.settings},
 		{method: "PATCH", path: "/shops/{id}", handle: s.setShipping},

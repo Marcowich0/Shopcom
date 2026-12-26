@@ -384,14 +384,26 @@ func TestWholeStory(t *testing.T) {
 	must(202, "POST", "/api/refresh", nil)
 	must(200, "PATCH", "/api/offers/1", map[string]any{"priceDkk": 15000, "shippingDkk": 0, "stock": "in_stock"})
 	must(200, "PATCH", "/api/shops/web:lamps.example", map[string]any{"shippingFeeDkk": 3900, "freeShippingFromDkk": 100000})
+	must(201, "POST", "/api/projects", map[string]any{"name": "Desk"})
+	must(200, "POST", "/api/projects", map[string]any{"name": " desk "})
+	labelled := must(200, "PATCH", "/api/items/1", map[string]any{"buyer": "company", "projectId": 1})
+	if labelled["buyer"] != "company" || labelled["project"].(map[string]any)["name"] != "Desk" {
+		t.Errorf("labels: %v, %v", labelled["buyer"], labelled["project"])
+	}
+	copied := must(201, "POST", "/api/items/1/copy", nil)
+	if copied["buyer"] != "personal" || copied["project"] != nil {
+		t.Errorf("copy: %v", copied)
+	}
+	must(204, "DELETE", "/api/items/2", nil)
 	plan := must(200, "GET", "/api/plan", nil)
-	order := plan["groups"].([]any)[0].(map[string]any)["orders"].([]any)[0].(map[string]any)
+	// The first group is always the personal one.
+	order := plan["groups"].([]any)[1].(map[string]any)["orders"].([]any)[0].(map[string]any)
 	if order["totalDkk"] != 48900.0 || order["shippingSource"] != "rule" || order["freeShippingRemainingDkk"] != 55000.0 {
 		t.Errorf("order: %v", order)
 	}
 	buy := func(unit int) map[string]any {
 		line := map[string]any{"itemId": 1, "offerId": 1, "quantity": 3, "unitDkk": unit}
-		return map[string]any{"shopId": order["shopId"], "group": "compare", "shippingDkk": 3900, "lines": []any{line}}
+		return map[string]any{"shopId": order["shopId"], "buyer": "company", "group": "compare", "shippingDkk": 3900, "lines": []any{line}}
 	}
 	must(409, "POST", "/api/purchases", buy(14000)) // not the price on the list
 	bought := must(201, "POST", "/api/purchases", buy(15000))
@@ -404,6 +416,17 @@ func TestWholeStory(t *testing.T) {
 	if left := must(200, "GET", "/api/items", nil)["items"].([]any); len(left) != 0 {
 		t.Errorf("left: %v", left)
 	}
+	changed := must(200, "PATCH", "/api/purchases/1", map[string]any{"buyer": "personal", "lines": []any{map[string]any{"itemId": 1, "projectId": nil}}})["purchase"].(map[string]any)
+	if changed["buyer"] != "personal" || changed["lines"].([]any)[0].(map[string]any)["project"] != nil {
+		t.Errorf("corrected: %v", changed)
+	}
+	overview := must(200, "GET", "/api/projects", nil)
+	if overview["none"].(map[string]any)["spent"].(map[string]any)["personalDkk"] != 45000.0 || overview["shipping"].(map[string]any)["personalDkk"] != 3900.0 {
+		t.Errorf("overview: %v", overview)
+	}
+	must(200, "PATCH", "/api/projects/1", map[string]any{"name": "Office"})
+	must(204, "DELETE", "/api/projects/1", nil)
+	must(404, "DELETE", "/api/projects/1", nil)
 	must(204, "DELETE", "/api/purchases/1", nil)
 	must(404, "DELETE", "/api/purchases/1", nil)
 	must(204, "PUT", "/api/keys/farnell", map[string]string{"value": "abcdefgh12345678"})

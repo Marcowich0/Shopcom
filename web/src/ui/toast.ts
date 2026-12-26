@@ -1,8 +1,12 @@
+type ToastAction = { label: string; run: () => void }
+
 export type Toast = {
   id: number
   kind: 'info' | 'error'
   text: string
-  action?: { label: string; run: () => void }
+  action?: ToastAction
+  /** A second thing to do, before `action`. */
+  extra?: ToastAction
 }
 
 let toasts: Toast[] = []
@@ -15,7 +19,7 @@ function publish(next: Toast[]) {
 }
 
 /** A short message at the bottom of the screen. The newest three are shown. */
-export function toast(text: string, options: Partial<Pick<Toast, 'kind' | 'action'>> = {}) {
+export function toast(text: string, options: Partial<Pick<Toast, 'kind' | 'action' | 'extra'>> = {}) {
   const next = { id: ++lastId, kind: 'info' as const, text, ...options }
   publish([...toasts.filter((other) => other.text !== text), next].slice(-3))
 }

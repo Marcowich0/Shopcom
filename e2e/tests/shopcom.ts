@@ -32,7 +32,8 @@ export const links = {
   blocked: 'https://www.elgiganten.dk/product/gaming/tastaturer/logitech-g915-x-tastatur/853812',
 }
 
-type Item = { id: number; name: string; status: string; priority: 'now' | 'later' }
+type Item = { id: number; name: string; status: string; priority: 'now' | 'later'; quantity: number }
+type Labels = { projectId?: number | null; buyer?: 'personal' | 'company' }
 
 /** One running server with an empty database. */
 class Server {
@@ -127,8 +128,14 @@ class Api {
     return item
   }
 
-  async change(id: number, change: { priority?: 'now' | 'later'; quantity?: number }) {
+  async change(id: number, change: Labels & { priority?: 'now' | 'later'; quantity?: number }) {
     await this.#call('PATCH', `/items/${id}`, change)
+  }
+
+  /** Makes a project, and returns its ID. */
+  async addProject(name: string): Promise<number> {
+    const { id } = (await (await this.#call('POST', '/projects', { name })).json()) as { id: number }
+    return id
   }
 
   /** Puts something on the list that no shop is asked about. */
@@ -182,6 +189,10 @@ export const test = base.extend<{ server: Server; api: Api; calm: void }>({
     { auto: true },
   ],
 })
+
+/** The card of one shop in the plan or the history. */
+export const order = (page: Page, shop: string, where: Page | Locator = page): Locator =>
+  where.getByRole('article').filter({ has: page.getByRole('heading', { name: shop, exact: true }) })
 
 /** An item in the list, or a line in the plan or the history. */
 export const row = (page: Page | Locator, name: RegExp): Locator =>

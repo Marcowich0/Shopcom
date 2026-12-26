@@ -151,13 +151,15 @@ func (s *Server) changeItem(w http.ResponseWriter, r *http.Request) error {
 		Quantity *int64        `json:"quantity"`
 		Priority *string       `json:"priority"`
 		Notes    *string       `json:"notes"`
+		Buyer    *string       `json:"buyer"`
+		Project  field[int64]  `json:"projectId"`
 	}
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
 	change := app.ItemChange{
 		Name: in.Name, Brand: cleared(in.Brand), EAN: cleared(in.EAN), MPN: cleared(in.MPN), ImageURL: cleared(in.ImageURL),
-		Quantity: in.Quantity, Priority: in.Priority, Notes: in.Notes,
+		Quantity: in.Quantity, Priority: in.Priority, Notes: in.Notes, Buyer: in.Buyer, ProjectID: cleared(in.Project),
 	}
 	return s.withItem(w, r, http.StatusOK, func(id int64) (app.Item, error) { return s.App.ChangeItem(r.Context(), id, change) })
 }
@@ -187,6 +189,10 @@ func (s *Server) chooseVariant(w http.ResponseWriter, r *http.Request) error {
 
 func (s *Server) searchItem(w http.ResponseWriter, r *http.Request) error {
 	return s.withItem(w, r, http.StatusAccepted, func(id int64) (app.Item, error) { return s.App.SearchItem(r.Context(), id) })
+}
+
+func (s *Server) copyItem(w http.ResponseWriter, r *http.Request) error {
+	return s.withItem(w, r, http.StatusCreated, func(id int64) (app.Item, error) { return s.App.CopyItem(r.Context(), id) })
 }
 
 func (s *Server) refreshItem(w http.ResponseWriter, r *http.Request) error {
@@ -256,6 +262,7 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) error {
 func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
 	var in struct {
 		ShopID      string     `json:"shopId"`
+		Buyer       string     `json:"buyer"`
 		Group       shop.Group `json:"group"`
 		ShippingDKK *int64     `json:"shippingDkk"`
 		Lines       []struct {
@@ -271,7 +278,7 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
 	if in.ShippingDKK == nil {
 		return &app.Error{Code: app.CodeInvalid, Message: "The order needs shippingDkk."}
 	}
-	order := app.Order{ShopID: in.ShopID, Group: in.Group, ShippingDKK: *in.ShippingDKK}
+	order := app.Order{ShopID: in.ShopID, Buyer: in.Buyer, Group: in.Group, ShippingDKK: *in.ShippingDKK}
 	for _, l := range in.Lines {
 		order.Lines = append(order.Lines, app.OrderLine(l))
 	}
@@ -290,12 +297,98 @@ func (s *Server) purchases(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, map[string]any{"purchases": ps})
 }
 
+func (s *Server) changePurchase(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Buyer *string `json:"buyer"`
+		Lines []struct {
+			ItemID  int64  `json:"itemId"`
+			Project *int64 `json:"projectId"`
+		} `json:"lines"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	change := app.PurchaseChange{Buyer: in.Buyer, Projects: map[int64]int64{}}
+	for _, l := range in.Lines {
+		change.Projects[l.ItemID] = 0
+		if l.Project != nil {
+			change.Projects[l.ItemID] = *l.Project
+		}
+	}
+	p, err := s.App.ChangePurchase(r.Context(), id, change)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusOK, map[string]any{"purchase": p})
+}
+
 func (s *Server) undoPurchase(w http.ResponseWriter, r *http.Request) error {
 	id, err := pathID(r)
 	if err != nil {
 		return err
 	}
 	if err := s.App.UndoPurchase(r.Context(), id); err != nil {
+		return err
+	}
+	return done(w)
+}
+
+// --- Projects ---
+
+func (s *Server) projects(w http.ResponseWriter, r *http.Request) error {
+	ps, err := s.App.Projects(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusOK, ps)
+}
+
+func (s *Server) addProject(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	p, created, err := s.App.AddProject(r.Context(), in.Name)
+	if err != nil {
+		return err
+	}
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	return writeJSON(w, r, status, p)
+}
+
+func (s *Server) renameProject(w http.ResponseWriter, r *http.Request) error {
+	var in struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(w, r, &in); err != nil {
+		return err
+	}
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	p, err := s.App.RenameProject(r.Context(), id, in.Name)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusOK, p)
+}
+
+func (s *Server) deleteProject(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.App.DeleteProject(r.Context(), id); err != nil {
 		return err
 	}
 	return done(w)

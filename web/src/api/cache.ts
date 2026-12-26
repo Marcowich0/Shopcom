@@ -9,7 +9,9 @@ export const store = new Store((key) => get(key))
 
 // --- Kept on the device, so the last-seen data can be read offline ---
 
-const savedKey = 'shopcom.data.v1'
+// Another number when the data gets another shape. Older data is dropped below.
+const savedKey = 'shopcom.data.v2'
+const oldKeys = ['shopcom.data.v1']
 const imagesCache = 'shopcom-images'
 let saving: ReturnType<typeof setTimeout> | undefined
 
@@ -104,6 +106,7 @@ export function useSession(): SessionState {
 
 export function startCache() {
   try {
+    for (const key of oldKeys) localStorage.removeItem(key)
     const saved = localStorage.getItem(savedKey)
     if (saved) {
       store.restore(JSON.parse(saved) as Persisted)

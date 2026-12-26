@@ -8,6 +8,9 @@ import { type Adding, addLink, dismissAdding, useAdding } from '../lib/adding.ts
 import { useConnection } from '../lib/connection.ts'
 import { keepFocus, sameInNextRow } from '../lib/focus.ts'
 import { count, formatDkk, formatWhen, itemTitle, keepUnits } from '../lib/format.ts'
+import { chooseLabels } from '../lib/labelling.ts'
+import { useLabelFilter } from '../lib/filter.ts'
+import { inProject, isFiltering, type LabelFilter, noFilter, ofBuyer } from '../lib/labels.ts'
 import { findLink, hostOf } from '../lib/link.ts'
 import { matchesSearch } from '../lib/variants.ts'
 import { Empty, LoadError, Loading, PageHead, Price, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
@@ -15,7 +18,9 @@ import { Button, IconButton } from '../ui/button.tsx'
 import { Stepper, TextInput } from '../ui/field.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
+import { toastAdded } from './added.ts'
 import { HandForm } from './hand-form.tsx'
+import { FilterFields, LabelsButton } from './labels.tsx'
 import { PlanTag } from './plan-tag.tsx'
 
 export function ListScreen() {
@@ -24,12 +29,18 @@ export function ListScreen() {
   const [byHand, setByHand] = useState<{ url?: string } | null>(null)
   const field = useRef<HTMLInputElement>(null)
   const retry = () => void store.fetch('/items')
-
+  const [filter, setFilter] = useLabelFilter()
+  // What is added has no labels yet, and must not be hidden by them.
+  const showAll = () => isFiltering(filter) && setFilter(noFilter)
+  const openForm = (values: { url?: string }) => {
+    showAll()
+    setByHand(values)
+  }
 
   return (
     <div className="list-page">
       <PageHead title="List">{data && data.items.length > 0 && <RefreshState refresh={data.refresh} />}</PageHead>
-      <AddBar field={field} onByHand={() => setByHand({})} />
+      <AddBar field={field} onAdd={showAll} onByHand={() => openForm({})} />
       {data && data.items.length > 0 && <PlanTag />}
 
       <div className="list-main">
@@ -37,7 +48,7 @@ export function ListScreen() {
         {adding.length > 0 && (
           <ul className="adding" aria-label="Being added">
             {adding.map((one) => (
-              <AddingRow key={one.id} adding={one} onByHand={() => setByHand({ url: one.url })} />
+              <AddingRow key={one.id} adding={one} onByHand={() => openForm({ url: one.url })} />
             ))}
           </ul>
         )}
@@ -57,7 +68,7 @@ export function ListScreen() {
               </Empty>
             )
           ) : (
-            <Items items={data.items} />
+            <Items items={data.items} filter={filter} onFilter={setFilter} />
           )
         ) : error ? (
           <LoadError error={error} retry={retry} what="the list" />
@@ -80,12 +91,19 @@ export function useAdd() {
     if (!added) return
     const { item, existed } = added
     const open = { label: 'Open', run: () => void navigate(`/items/${item.id}`) }
-    if (existed) toast(`${itemTitle(item)} is already on your list.`, { action: open })
-    else toast(`Added ${itemTitle(item)}.`, { action: open })
+    toastAdded(item, existed, open)
   }
 }
 
-function AddBar({ field, onByHand }: { field: React.RefObject<HTMLInputElement | null>; onByHand: () => void }) {
+function AddBar({
+  field,
+  onAdd,
+  onByHand,
+}: {
+  field: React.RefObject<HTMLInputElement | null>
+  onAdd: () => void
+  onByHand: () => void
+}) {
   const [text, setText] = useState('')
   const [problem, setProblem] = useState<string | null>(null)
   const writable = useConnection() === 'ok'
@@ -102,6 +120,7 @@ function AddBar({ field, onByHand }: { field: React.RefObject<HTMLInputElement |
     }
     setText('')
     setProblem(null)
+    onAdd()
     void add(link)
   }
 
@@ -216,41 +235,62 @@ function RefreshState({ refresh }: { refresh: Refresh }) {
 /** From this many items, looking for one takes longer than typing a part of its name. */
 const manyItems = 13
 
-function Items({ items }: { items: ItemSummary[] }) {
+function Items({
+  items,
+  filter,
+  onFilter,
+}: {
+  items: ItemSummary[]
+  filter: LabelFilter
+  onFilter: (filter: LabelFilter) => void
+}) {
   const [search, setSearch] = useState('')
   const long = items.length >= manyItems
   const wanted = long ? search.trim() : ''
-  const found = items.filter((item) =>
-    matchesSearch([item.name, item.variant, item.brand, item.best?.shopName].join(' '), wanted),
+  const filtering = isFiltering(filter)
+  const labelled = filtering || items.some((item) => item.project || item.buyer === 'company')
+  const found = items.filter(
+    (item) =>
+      inProject(item.project, filter) &&
+      ofBuyer(item.buyer, filter) &&
+      matchesSearch([item.name, item.variant, item.brand, item.best?.shopName, item.project?.name].join(' '), wanted),
   )
   const now = found.filter((item) => item.priority === 'now')
   const later = found.filter((item) => item.priority === 'later')
-  const searching = wanted !== ''
+  const searching = wanted !== '' || filtering
 
   return (
     <>
-      {long && (
+      {(long || labelled) && (
         <div className="list-find">
-          <span className="search-field">
-            <Icon name="search" />
-            <TextInput
-              type="search"
-              aria-label="Find in the list"
-              placeholder={`Find in ${items.length} items`}
-              autoComplete="off"
-              value={search}
-              onChange={setSearch}
-            />
-          </span>
+          {long && (
+            <span className="search-field">
+              <Icon name="search" />
+              <TextInput
+                type="search"
+                aria-label="Find in the list"
+                placeholder={`Find in ${items.length} items`}
+                autoComplete="off"
+                value={search}
+                onChange={setSearch}
+              />
+            </span>
+          )}
+          {labelled && <FilterFields filter={filter} onChange={onFilter} />}
           <p role="status">{searching && found.length > 0 && `${found.length} of ${count(items.length, 'item')}`}</p>
         </div>
       )}
       {searching && found.length === 0 && (
         <div className="list-none">
-          <p role="status">Nothing on the list matches “{wanted}”.</p>
+          <p role="status">
+            {wanted
+              ? `Nothing on the list matches “${wanted}”${filtering ? ' with this project and buyer' : ''}.`
+              : 'Nothing on the list has this project and buyer.'}
+          </p>
           <Button
             onClick={() => {
               setSearch('')
+              onFilter(noFilter)
               keepFocus()
             }}
           >
@@ -317,6 +357,7 @@ function ItemRow({ item }: { item: ItemSummary }) {
           {keepUnits(name)}
         </Link>
         <Variant of={item.variant} />
+        <LabelsButton project={item.project} buyer={item.buyer} name={name} onClick={() => chooseLabels(id)} />
       </div>
       <div className="item-price">
         {best ? (

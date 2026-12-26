@@ -5,12 +5,15 @@ import { checkSession, useData, useSession } from './api/cache.ts'
 import type { ItemsResponse } from './api/types.ts'
 import { clearAdding } from './lib/adding.ts'
 import { clearDrafts } from './lib/drafts.ts'
+import { chooseLabels } from './lib/labelling.ts'
 import { updateNow, useUpdateReady } from './lib/updates.ts'
 import { HistoryScreen } from './screens/history.tsx'
 import { ItemScreen } from './screens/item.tsx'
+import { Labelling } from './screens/labels.tsx'
 import { ListScreen } from './screens/list.tsx'
 import { LoginScreen } from './screens/login.tsx'
 import { PlanScreen } from './screens/plan.tsx'
+import { ProjectsScreen } from './screens/projects.tsx'
 import { SettingsScreen } from './screens/settings.tsx'
 import { ShareScreen } from './screens/share.tsx'
 import { ConnectionBanner, Empty } from './ui/bits.tsx'
@@ -22,6 +25,7 @@ import { Toaster } from './ui/toaster.tsx'
 const screens: { to: string; label: string; icon: IconName }[] = [
   { to: '/', label: 'List', icon: 'list' },
   { to: '/plan', label: 'Buying plan', icon: 'plan' },
+  { to: '/projects', label: 'Projects', icon: 'project' },
   { to: '/history', label: 'History', icon: 'history' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ]
@@ -31,7 +35,10 @@ export function App() {
   // What is outside the screens must not outlive the session either. When it only ran out,
   // what was being added or typed is still there after signing in again.
   useEffect(() => {
-    if (session === 'out' || session === 'expired') clearToasts()
+    if (session === 'out' || session === 'expired') {
+      clearToasts()
+      chooseLabels(null)
+    }
     if (session === 'out') {
       clearAdding()
       clearDrafts()
@@ -101,12 +108,14 @@ function SignedIn() {
           <Route path="/" element={<ListScreen />} />
           <Route path="/plan" element={<PlanScreen />} />
           <Route path="/items/:id" element={<ItemScreen />} />
+          <Route path="/projects" element={<ProjectsScreen />} />
           <Route path="/history" element={<HistoryScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
           <Route path="/share" element={<ShareScreen />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </main>
+      <Labelling />
     </div>
   )
 }

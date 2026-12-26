@@ -45,6 +45,7 @@
 }
 
 .item-head-text > .facts,
+.item-head-labels,
 .item-head-actions {
   grid-column: 1 / -1;
 }

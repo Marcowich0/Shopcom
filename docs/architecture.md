@@ -36,6 +36,20 @@ How the code is put together, and the decisions made where the spec left room.
 ## Decisions
 
 - **Quantity stays together.** All units of one item are bought at one shop.
+- **Buyer and project** are fields of an item, and a purchase reads them from its items.
+  Correcting the history therefore changes the item, and undo keeps both. A new item is
+  personal and has no project. Shopcom never guesses either.
+- **One plan per buyer.** Personal and company items are planned as if they were two lists,
+  so shipping, free-shipping limits and quantity discounts are never shared. Company prices
+  include VAT too. A project never changes the plan.
+- **Shipping belongs to no project.** One order can be for several, so the overview counts
+  items by project and shows all shipping as one amount.
+- **The same product twice** is two items, made with "Add again" and never by pasting a link
+  once more. A copy gets the offers, price history and answers of the first, and from then
+  on each has its own answers. A page that several items show is read once per refresh. In
+  the plan, items for the same product and buyer count as one, so that they reach a quantity
+  discount together and are ordered at one shop; each still has its own line.
+- **Deleting a project** leaves its items and purchases without one.
 - **Priority** is `now` or `later`. An item is `active` or `purchased`.
 - **Groups.** `compare` items take part in the plan. `bambulab` and `aliexpress`
   items form their own groups with their own totals.

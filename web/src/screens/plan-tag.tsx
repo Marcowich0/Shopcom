@@ -2,9 +2,10 @@ import { Link } from 'react-router'
 import { useData } from '../api/cache.ts'
 import type { Plan, PlanGroup } from '../api/types.ts'
 import { count, formatDkkShort } from '../lib/format.ts'
+import { buyerNames } from '../lib/labels.ts'
 import { Price, Skeleton } from '../ui/bits.tsx'
 import { Icon } from '../ui/icons.tsx'
-import { groupNames, savingOf } from './plan-text.ts'
+import { groupNames, groupTitle, savingOf } from './plan-text.ts'
 
 /** The plan in short, beside the list. Yellow is kept for this one thing: what it costs, and what is saved. */
 export function PlanTag() {
@@ -16,9 +17,12 @@ export function PlanTag() {
   const items = main.orders.reduce((sum, order) => sum + order.lines.length, 0)
   const leftOut = data.groups.reduce((sum, group) => sum + group.unavailable.length, 0)
   const updating = outdated && !error
+  // Who buys is only worth saying when it can be the company.
+  const company = data.groups.some((group) => group.buyer === 'company')
   return (
     <Link to="/plan" className="tag plan-tag" data-outdated={updating || undefined}>
       <span className="tag-label">
+        {company && `${buyerNames[main.buyer]}: `}
         {main.group === 'compare'
           ? `Cheapest way to buy ${count(items, 'item')}`
           : `${groupNames[main.group]}, ${count(items, 'item')}`}
@@ -33,8 +37,8 @@ export function PlanTag() {
       </span>
       {leftOut > 0 && <span className="tag-left-out">{count(leftOut, 'more item')} can't be ordered yet</span>}
       {others.map((group) => (
-        <span className="tag-row" key={group.group}>
-          <span>{groupNames[group.group]}</span>
+        <span className="tag-row" key={groupTitle(group)}>
+          <span>{company ? groupTitle(group) : groupNames[group.group]}</span>
           <Price dkk={group.totalDkk} />
         </span>
       ))}

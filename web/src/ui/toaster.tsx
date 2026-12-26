@@ -53,18 +53,26 @@ function ToastView({ item, paused }: { item: Toast; paused: boolean }) {
     <div className="toast" data-kind={item.kind}>
       {item.kind === 'error' && <Icon name="warning" />}
       <p>{item.text}</p>
-      {item.action && (
-        <button
-          type="button"
-          className="toast-action"
-          onClick={() => {
-            dismissToast(item.id)
-            keepFocus()
-            item.action?.run()
-          }}
-        >
-          {item.action.label}
-        </button>
+      {(item.extra || item.action) && (
+        <div className="toast-actions">
+          {[item.extra, item.action].map(
+            (action) =>
+              action && (
+                <button
+                  key={action.label}
+                  type="button"
+                  className="toast-action"
+                  onClick={() => {
+                    dismissToast(item.id)
+                    keepFocus()
+                    action.run()
+                  }}
+                >
+                  {action.label}
+                </button>
+              ),
+          )}
+        </div>
       )}
       <button type="button" className="toast-close" aria-label="Dismiss" onClick={() => {
           dismissToast(item.id)

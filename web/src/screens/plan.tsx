@@ -5,6 +5,7 @@ import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type {
   ItemsResponse,
+  ItemSummary,
   Plan,
   PlanComparison,
   PlanGroup,
@@ -12,6 +13,7 @@ import type {
   PlanOrder,
   PlanTip,
   PlanUnavailable,
+  ProjectRef,
 } from '../api/types.ts'
 import { count, formatDate, formatDkk, formatDkkShort, itemTitle, keepUnits } from '../lib/format.ts'
 import { keepFocus, sameInNextRow } from '../lib/focus.ts'
@@ -32,7 +34,8 @@ import {
 import { Button } from '../ui/button.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
-import { groupNames, savingOf, shippingText } from './plan-text.ts'
+import { LabelsText } from './labels.tsx'
+import { groupNames, groupTitle, savingOf, shippingText } from './plan-text.ts'
 
 export function PlanScreen() {
   const { data, error, at, outdated } = useData<Plan>('/plan')
@@ -54,7 +57,7 @@ export function PlanScreen() {
   const groups = data.groups.filter((group) => group.orders.length > 0)
   const unavailable = data.groups.flatMap((group) => group.unavailable)
   const updating = outdated && !error
-  const variants = new Map(items.data?.items.map((item) => [item.id, item.variant]))
+  const listed: Listed = new Map(items.data?.items.map((item) => [item.id, item]))
   return (
     <>
       <PageHead title="Buying plan">
@@ -83,17 +86,16 @@ export function PlanScreen() {
           {groups.length === 0 && <p className="section-text">Nothing can be ordered yet. This is what is missing.</p>}
           {groups.map((group) => (
             <GroupPlan
-              key={group.group}
+              key={groupTitle(group)}
               group={group}
-              alone={groups.length === 1}
               updating={updating}
               // The first total says that it is not all of the list.
               leftOut={group === groups[0] ? unavailable.length : 0}
-              variants={variants}
+              listed={listed}
               onRefused={setRefused}
             />
           ))}
-          <Unavailable items={unavailable} variants={variants} />
+          <Unavailable items={unavailable} listed={listed} />
         </>
       )}
     </>
@@ -119,37 +121,43 @@ function Refused({ shopName }: { shopName: string }) {
   )
 }
 
-type Variants = Map<number, string | null>
+/** The items on the list, for what the plan itself doesn't say about them. */
+type Listed = Map<number, ItemSummary>
 
 function GroupPlan({
   group,
-  alone,
   updating,
   leftOut,
-  variants,
+  listed,
   onRefused,
 }: {
   group: PlanGroup
-  alone: boolean
   updating: boolean
   leftOut: number
-  variants: Variants
+  listed: Listed
   onRefused: (shopName: string | null) => void
 }) {
-  const title = group.group === 'compare' ? 'Compared across shops' : groupNames[group.group]
+  const title = groupTitle(group)
   return (
     <section className="plan-group" aria-label={title}>
-      {alone && group.group === 'compare' ? (
-        <h2 className="hidden">{title}</h2>
-      ) : (
-        <header className="plan-group-head">
-          <h2>{title}</h2>
-          {group.group !== 'compare' && <p>Only sold by {groupNames[group.group]}, so it's ordered on its own.</p>}
-        </header>
-      )}
+      <header className="plan-group-head">
+        <h2>{title}</h2>
+        {group.group !== 'compare' ? (
+          <p>Only sold by {groupNames[group.group]}, so it's ordered on its own.</p>
+        ) : (
+          group.buyer === 'company' && <p>Order these apart from your personal items.</p>
+        )}
+      </header>
       <div className="plan-orders">
         {group.orders.map((order) => (
-          <OrderCard key={order.shopId} order={order} group={group} updating={updating} onRefused={onRefused} />
+          <OrderCard
+            key={order.shopId}
+            order={order}
+            group={group}
+            updating={updating}
+            listed={listed}
+            onRefused={onRefused}
+          />
         ))}
       </div>
       <div className="plan-side">
@@ -165,7 +173,7 @@ function GroupPlan({
           </Note>
         )}
         <Comparisons comparisons={group.comparisons} />
-        <Tips tips={group.tips} variants={variants} />
+        <Tips tips={group.tips} listed={listed} />
       </div>
     </section>
   )
@@ -208,21 +216,24 @@ function OrderCard({
   order,
   group,
   updating,
+  listed,
   onRefused,
 }: {
   order: PlanOrder
   group: PlanGroup
   updating: boolean
+  listed: Listed
   onRefused: (shopName: string | null) => void
 }) {
   const [busy, setBusy] = useState(false)
+  const title = `order-${group.buyer}-${group.group}-${order.shopId}`
   const pieces = order.lines.reduce((sum, line) => sum + line.quantity, 0)
 
   const buy = async () => {
     setBusy(true)
     keepFocus()
     try {
-      const made = await purchase(group.group, order)
+      const made = await purchase(group, order)
       onRefused(null)
       toast(`${count(order.lines.length, 'item')} from ${order.shopName} moved to History.`, {
         action: {
@@ -239,14 +250,14 @@ function OrderCard({
   }
 
   return (
-    <article className="sheet order" aria-labelledby={`order-${group.group}-${order.shopId}`}>
+    <article className="sheet order" aria-labelledby={title}>
       <header className="order-head">
-        <h3 id={`order-${group.group}-${order.shopId}`}>{order.shopName}</h3>
+        <h3 id={title}>{order.shopName}</h3>
         <Price dkk={order.totalDkk} />
       </header>
       <ul>
         {order.lines.map((line) => (
-          <OrderLine key={line.itemId} line={line} shopName={order.shopName} />
+          <OrderLine key={line.itemId} line={line} shopName={order.shopName} project={listed.get(line.itemId)?.project} />
         ))}
       </ul>
       <dl className="order-sums">
@@ -274,7 +285,15 @@ function OrderCard({
   )
 }
 
-function OrderLine({ line, shopName }: { line: PlanLine; shopName: string }) {
+function OrderLine({
+  line,
+  shopName,
+  project,
+}: {
+  line: PlanLine
+  shopName: string
+  project: ProjectRef | null | undefined
+}) {
   return (
     <li className="order-line">
       <ProductImage src={line.imageUrl} size="medium" />
@@ -283,6 +302,7 @@ function OrderLine({ line, shopName }: { line: PlanLine; shopName: string }) {
           {keepUnits(line.name)}
         </Link>
         <Variant of={line.variant} />
+        {project && <LabelsText of={{ project, buyer: 'personal' }} />}
         <p className="order-line-facts">
           <StockLabel stock={line.stock} delivery={line.delivery} />
           {line.manual && line.priceAt && <span>Price typed {formatDate(line.priceAt)}</span>}
@@ -337,14 +357,14 @@ function Comparisons({ comparisons }: { comparisons: PlanComparison[] }) {
   )
 }
 
-function Tips({ tips, variants }: { tips: PlanTip[]; variants: Variants }) {
+function Tips({ tips, listed }: { tips: PlanTip[]; listed: Listed }) {
   if (tips.length === 0) return null
   return (
     <section className="side-block">
       <h3>Worth adding now</h3>
       <ul className="tips">
         {tips.map((tip) => (
-          <TipRow key={`${tip.itemId}-${tip.shopId}`} tip={tip} variant={variants.get(tip.itemId) ?? null} />
+          <TipRow key={`${tip.itemId}-${tip.shopId}`} tip={tip} variant={listed.get(tip.itemId)?.variant ?? null} />
         ))}
       </ul>
     </section>
@@ -401,7 +421,7 @@ const reasons: Record<PlanUnavailable['reason'], { text: string; todo: string; h
   needs_variant: { text: 'No variant chosen', todo: 'Choose a variant', hash: '#variant' },
 }
 
-function Unavailable({ items, variants }: { items: PlanUnavailable[]; variants: Variants }) {
+function Unavailable({ items, listed }: { items: PlanUnavailable[]; listed: Listed }) {
   if (items.length === 0) return null
   return (
     <section className="left-out" id="left-out" aria-labelledby="left-out-title">
@@ -414,7 +434,8 @@ function Unavailable({ items, variants }: { items: PlanUnavailable[]; variants: 
               <ProductImage src={item.imageUrl} size="small" />
               <div className="left-out-text">
                 <p className="left-out-name">{keepUnits(item.name)}</p>
-                <Variant of={variants.get(item.itemId)} />
+                <Variant of={listed.get(item.itemId)?.variant} />
+                <LabelsText of={listed.get(item.itemId)} />
                 <p className="left-out-reason">{reason.text}</p>
               </div>
               <Link className="item-todo" to={`/items/${item.itemId}${reason.hash}`}>

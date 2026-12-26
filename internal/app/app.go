@@ -68,7 +68,7 @@ type App struct {
 	rates     ratesState
 	refreshes refreshState
 	images    imageState
-	plans     planState
+	plans     [2]planState // personal and company
 	adding    keyedMutex
 }
 

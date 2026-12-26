@@ -280,6 +280,19 @@ func (a *App) refreshable(o store.Offer) bool {
 	return err == nil && a.Internet.Shops.For(u) != nil
 }
 
+// samePage returns o and the offers of other items that show the same page, because Marc
+// added the product more than once.
+func samePage(tx *store.Tx, o store.Offer) ([]store.Offer, error) {
+	out := []store.Offer{o}
+	all, err := tx.ActiveOffers()
+	for _, other := range all {
+		if other.ItemID != o.ItemID && other.ShopID == o.ShopID && other.URL == o.URL && other.VariantID == o.VariantID && other.State != store.Rejected {
+			out = append(out, other)
+		}
+	}
+	return out, err
+}
+
 // refreshOffers checks offers in the background and calls after when all are done. One
 // that was checked since asked in the meantime is skipped.
 func (a *App) refreshOffers(offers []store.Offer, urgent bool, asked time.Time, after func()) {
@@ -356,7 +369,8 @@ func (a *App) refreshOffer(ctx context.Context, id int64, asked time.Time) error
 		if ctx.Err() != nil {
 			return nil
 		}
-		again, search := false, false
+		again := false
+		var search []int64 // items that may have searches to start
 		err = a.Store.Update(ctx, func(tx *store.Tx) error {
 			now, err := tx.ActiveOffer(id)
 			if err != nil {
@@ -365,18 +379,32 @@ func (a *App) refreshOffer(ctx context.Context, id int64, asked time.Time) error
 			if again = now.URL != o.URL || now.VariantID != o.VariantID; again {
 				return nil // Marc chose another variant meanwhile
 			}
-			i, err := tx.ActiveItem(o.ItemID)
+			same, err := samePage(tx, now)
 			if err != nil {
 				return err
 			}
-			search, err = a.saveRefresh(tx, i, now, r, failure)
-			return err
+			for _, o := range same {
+				i, err := tx.ActiveItem(o.ItemID)
+				if err != nil {
+					return err
+				}
+				more, err := a.saveRefresh(tx, i, o, r, failure)
+				if err != nil {
+					return err
+				}
+				if more {
+					search = append(search, i.ID)
+				}
+			}
+			return nil
 		})
 		if errors.Is(err, store.ErrNotFound) {
 			return nil // bought or deleted meanwhile
 		}
-		if err == nil && search {
-			err = a.startSearches(ctx, o.ItemID)
+		for _, item := range search {
+			if err == nil {
+				err = a.startSearches(ctx, item)
+			}
 		}
 		if err != nil || !again {
 			return err

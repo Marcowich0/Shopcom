@@ -154,10 +154,10 @@ func (f *field[T]) UnmarshalJSON(b []byte) error {
 
 func (f field[T]) value() app.Value[T] { return app.Value[T]{Set: f.set, V: f.v} }
 
-// cleared returns the text of a field, where null means the empty text.
-func cleared(f field[string]) *string {
+// cleared returns the value of a field, where null means the empty text or 0.
+func cleared[T any](f field[T]) *T {
 	if f.set && f.v == nil {
-		return new(string)
+		return new(T)
 	}
 	return f.v
 }

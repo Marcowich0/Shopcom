@@ -95,7 +95,7 @@ type NewItem struct {
 // out to be the same product as an item on the list, created is false and that item is
 // returned.
 func (a *App) Add(ctx context.Context, n NewItem) (item Item, created bool, err error) {
-	i := store.Item{Status: store.Active, Priority: Now, Quantity: 1, Group: shop.GroupCompare, CreatedAt: a.now()}
+	i := store.Item{Status: store.Active, Priority: Now, Quantity: 1, Buyer: store.Personal, Group: shop.GroupCompare, CreatedAt: a.now()}
 	if n.Quantity != nil {
 		if i.Quantity, err = quantity(*n.Quantity); err != nil {
 			return Item{}, false, err
@@ -140,13 +140,17 @@ func (a *App) addLink(ctx context.Context, i store.Item, link string) (item Item
 		if err := errors.Join(tx.AddShop(r.shopID, r.shopName), noteShop(tx, r.shopID, failure)); err != nil {
 			return 0, err
 		}
-		id, err := a.sameItem(tx, r)
+		same, err := a.sameItems(tx, r)
 		if err != nil {
 			return 0, err
 		}
-		if id != 0 {
-			_, err := a.attach(tx, id, r, u.String(), failure)
-			return id, err
+		for _, id := range same {
+			if _, err := a.attach(tx, id, r, u.String(), failure); err != nil {
+				return 0, err
+			}
+		}
+		if len(same) > 0 {
+			return same[0], nil
 		}
 		created = true
 		return a.create(tx, i, r, u.String(), failure)
@@ -193,33 +197,34 @@ func (a *App) withLink(ctx context.Context, u *url.URL) (Item, error) {
 	return out, err
 }
 
-// sameItem returns the item on the list that is the product in r, or 0.
-func (a *App) sameItem(tx *store.Tx, r reading) (int64, error) {
+// sameItems returns the items on the list that are the product in r. There are several
+// when Marc has added it again.
+func (a *App) sameItems(tx *store.Tx, r reading) (same []int64, err error) {
 	offers, err := tx.ActiveOffers()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, o := range offers {
 		if o.State != store.Accepted || o.ShopID != r.shopID || o.URL != r.product.URL {
 			continue
 		}
 		if o.Variant == r.product.Variant && (len(r.product.Variants) == 0 || o.VariantID == "") {
-			return o.ItemID, nil
+			same = append(same, o.ItemID)
 		}
 	}
-	if r.group != shop.GroupCompare || len(r.product.Variants) > 0 {
-		return 0, nil
+	if len(same) > 0 || r.group != shop.GroupCompare || len(r.product.Variants) > 0 {
+		return same, nil
 	}
 	items, err := tx.ActiveItems()
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
 	for _, i := range items {
 		if i.Group == shop.GroupCompare && !i.NeedsChoice && match.Compare(query(i), r.product).Verdict == match.Same {
-			return i.ID, nil
+			same = append(same, i.ID)
 		}
 	}
-	return 0, nil
+	return same, nil
 }
 
 // create makes a new item out of r.
@@ -443,6 +448,8 @@ func priority(s string) (string, error) {
 type ItemChange struct {
 	Name, Brand, EAN, MPN, ImageURL, Priority, Notes *string
 	Quantity                                         *int64
+	Buyer                                            *string
+	ProjectID                                        *int64 // 0 is none
 }
 
 // ChangeItem edits an item. New codes make the app search again.
@@ -465,6 +472,10 @@ func (a *App) ChangeItem(ctx context.Context, id int64, c ItemChange) (Item, err
 		set(&i.MPN, c.MPN, short)
 		set(&i.Priority, c.Priority, priority)
 		set(&i.Notes, c.Notes, notes)
+		set(&i.Buyer, c.Buyer, buyer)
+		if c.ProjectID != nil && err == nil {
+			i.ProjectID, err = *c.ProjectID, checkProject(tx, *c.ProjectID)
+		}
 		if c.Quantity != nil && err == nil {
 			i.Quantity, err = quantity(*c.Quantity)
 		}
@@ -519,6 +530,20 @@ func (a *App) rejudgeAll(tx *store.Tx, i store.Item) error {
 		}
 	}
 	return nil
+}
+
+// CopyItem adds an item again, for another project or buyer. The copy starts like any new
+// item, but with all that is known about the product, so no shop is asked for it.
+func (a *App) CopyItem(ctx context.Context, id int64) (Item, error) {
+	item, err := a.afterwards(ctx, func(tx *store.Tx) (int64, error) {
+		i, err := tx.ActiveItem(id)
+		if err != nil {
+			return 0, err
+		}
+		i.Quantity, i.Priority, i.Buyer, i.ProjectID, i.Notes, i.CreatedAt = 1, Now, store.Personal, 0, "", a.now()
+		return tx.CopyItem(id, i)
+	})
+	return item, missing("The item", err)
 }
 
 // DeleteItem removes an item from the list for good.

@@ -2,6 +2,7 @@
 
 export type Priority = 'now' | 'later'
 export type Group = 'compare' | 'bambulab' | 'aliexpress'
+export type Buyer = 'personal' | 'company'
 export type Stock = 'in_stock' | 'out_of_stock' | 'unknown'
 type Money = { minor: number; currency: string }
 
@@ -52,6 +53,8 @@ export type Offer = {
   error: string | null
 }
 
+export type ProjectRef = { id: number; name: string }
+
 type ItemStatus = 'ready' | 'searching' | 'needs_variant' | 'needs_price'
 
 export type ItemSummary = {
@@ -77,6 +80,8 @@ export type ItemSummary = {
   status: ItemStatus
   outOfStock: boolean
   createdAt: string
+  project: ProjectRef | null
+  buyer: Buyer
 }
 
 export type Variant = {
@@ -168,6 +173,7 @@ export type PlanUnavailable = {
 }
 
 export type PlanGroup = {
+  buyer: Buyer
   group: Group
   orders: PlanOrder[]
   itemsDkk: number
@@ -186,8 +192,11 @@ export type Purchase = {
   id: number
   shopId: string
   shopName: string
+  buyer: Buyer
   at: string
   lines: {
+    itemId: number
+    project: ProjectRef | null
     name: string
     variant: string | null
     imageUrl: string | null
@@ -201,6 +210,20 @@ export type Purchase = {
   totalDkk: number
   canUndo: boolean
 }
+
+/** An amount by who pays it. */
+export type Split = { personalDkk: number; companyDkk: number }
+
+/** What was bought for a project, and what is on the list for it. Without shipping. */
+export type Costs = {
+  spent: Split
+  planned: Split
+  boughtCount: number
+  listCount: number
+  unpricedCount: number
+}
+export type Project = ProjectRef & Costs
+export type ProjectsResponse = { projects: Project[]; none: Costs; shipping: Split }
 
 export type Settings = {
   shops: Shop[]

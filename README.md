@@ -3,7 +3,8 @@
 A private web app that remembers what you need to buy. Paste a product link, or share one
 from your phone. Shopcom reads the product, finds exactly the same one at other Danish
 shops, and works out which shops to order from for the lowest total, shipping included.
-You then buy at the shops yourself.
+You then buy at the shops yourself. What you buy for yourself and for your company is kept in
+separate orders, and projects show what each thing you are working on costs.
 
 It is made for one person, runs at home in one container, and uses no paid services.
 [docs/spec.md](docs/spec.md) says what it does and why.

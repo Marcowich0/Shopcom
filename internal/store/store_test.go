@@ -43,7 +43,7 @@ func view(t *testing.T, s *Store, fn func(tx *Tx) error) {
 var day = time.Date(2026, 12, 25, 10, 0, 0, 0, time.UTC)
 
 func newItem(name string) Item {
-	return Item{Status: Active, Name: name, Priority: "now", Quantity: 1, Group: shop.GroupCompare, CreatedAt: day}
+	return Item{Status: Active, Name: name, Priority: "now", Quantity: 1, Group: shop.GroupCompare, CreatedAt: day, Buyer: Personal}
 }
 
 func TestOnlyTheOwnerCanReadTheFiles(t *testing.T) {
@@ -101,6 +101,38 @@ func TestMigrations(t *testing.T) {
 	}
 }
 
+func TestItemsFromBeforeProjectsArePersonal(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), FileName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if err := migrate(t.Context(), db, migrations[:1]); err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.Exec(`INSERT INTO items (status, name, variant, brand, ean, mpn, notes, priority, quantity, grp, needs_choice, created_at)
+		VALUES ('active', 'On the list', '', '', '', '', '', 'now', 1, 'compare', 0, 1), ('purchased', 'Bought', '', '', '', '', '', 'now', 1, 'compare', 0, 1);
+		INSERT INTO purchases (shop_id, shop_name, at, shipping) VALUES ('a', 'A', 1, 0);
+		INSERT INTO purchase_lines (purchase_id, pos, item_id, offer_id, name, variant, url, quantity, unit_price) VALUES (1, 0, 2, 1, 'Bought', '', '', 1, 100)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate(t.Context(), db, migrations); err != nil {
+		t.Fatal(err)
+	}
+	view(t, &Store{db: db}, func(tx *Tx) error {
+		items, err := tx.ActiveItems()
+		if len(items) != 1 || items[0].Buyer != Personal || items[0].ProjectID != 0 {
+			t.Errorf("items: %+v", items)
+		}
+		ps, err2 := tx.Purchases()
+		if len(ps) != 1 || ps[0].Buyer != Personal || ps[0].Lines[0].ProjectID != 0 {
+			t.Errorf("purchases: %+v", ps)
+		}
+		return errors.Join(err, err2)
+	})
+}
+
 func TestOfferKeepsEveryField(t *testing.T) {
 	s := open(t, t.TempDir())
 	manual, shipping := int64(12300), int64(0)
@@ -154,6 +186,7 @@ func TestItemAndVariantsKeepEveryField(t *testing.T) {
 	s := open(t, t.TempDir())
 	want := newItem("Filament")
 	want.Variant, want.Brand, want.EAN, want.MPN, want.Notes = "Black", "Brand", "0619659173104", "M-1", "for the frame"
+	want.Buyer = Company
 	want.NeedsChoice, want.BrandOffer, want.EANOffer, want.MPNOffer = true, 1, 2, 3
 	eur := func(minor int64) *shop.Money { return &shop.Money{Minor: minor, Currency: "EUR"} }
 	variants := []Variant{
@@ -162,6 +195,9 @@ func TestItemAndVariantsKeepEveryField(t *testing.T) {
 		{ID: "2", Name: "White", OfferID: 4, ReadAt: day, Stock: shop.StockUnknown},
 	}
 	update(t, s, func(tx *Tx) (err error) {
+		if want.ProjectID, err = tx.AddProject(Project{Name: "Printer", CreatedAt: day}); err != nil {
+			return err
+		}
 		if want.ID, err = tx.InsertItem(want); err != nil {
 			return err
 		}

@@ -14,6 +14,7 @@ Work on version 1, on branch `v1`. Updated by the orchestrating agent.
 | 7 | Docker image, CI, end-to-end tests | yes | checked by running it |
 | 8 | Deployment stack (pull request in a private repository) | yes | yes, findings fixed |
 | 9 | Published image tested with the four links | yes | all four as expected |
+| 10 | Projects, and separate orders for Personal and Company | yes | checked with tests |
 
 ## Decisions and findings
 

@@ -71,6 +71,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/history')
     await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
     await look('the empty history')
+    await page.goto('/projects')
+    await expect(screen(page, /projects/i)).toBeVisible()
+    await look('the projects before there are any')
 
     await api.add(links.mouse)
     await page.goto('/plan')
@@ -82,6 +85,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
       items[name] = (await api.add(links[name])).id
     }
     await api.add(links.plug, { priority: 'later' })
+    const projectId = await api.addProject('Home server')
+    await api.change(items['card'] ?? 0, { projectId, buyer: 'company' })
+    await api.change(items['filament'] ?? 0, { projectId })
 
     await page.goto('/')
     await expect(row(page, /SanDisk/)).toBeVisible()
@@ -98,9 +104,23 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await look('the form for adding by hand, with errors')
     await close()
 
+    await row(page, /SanDisk/).getByRole('button', { name: /change the project/i }).click()
+    await expect(dialog).toBeVisible()
+    await look('the form for project and buyer')
+    await close()
+
     await page.goto('/plan')
-    await expect(page.getByRole('article').first()).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Company', exact: true })).toBeVisible()
     await look('the plan')
+    await page.goto('/projects')
+    await expect(row(page, /Home server/)).toBeVisible()
+    await look('the projects')
+    await page.getByRole('button', { name: /rename/i }).click()
+    await dialog.getByLabel('Name', { exact: true }).fill('')
+    await dialog.getByRole('button', { name: /save/i }).click()
+    await expect(dialog.getByLabel('Name', { exact: true })).toHaveAttribute('aria-invalid', 'true')
+    await look('the form for a project, with an error')
+    await close()
     await page.goto('/history')
     await expect(page.getByRole('article')).toHaveCount(1)
     await look('the history')
@@ -165,12 +185,15 @@ for (const { name, width, text } of [
     const { id } = await api.add(links.card)
     await api.add(links.cable)
     await api.add(links.soldOut)
+    const projectId = await api.addProject('Workshop and greenhouse automation')
+    await api.change(id, { projectId, buyer: 'company' })
     await page.setViewportSize({ width, height: 700 })
     const main = page.getByRole('main')
     for (const [path, loaded] of [
       ['/', row(page, /SanDisk/)],
       ['/plan', page.getByRole('article').first()],
       [`/items/${id}`, page.locator('#prices').getByRole('listitem').first()],
+      ['/projects', row(page, /greenhouse/)],
       ['/history', main.getByRole('link').first()],
       ['/settings', row(page, /Computersalg/)],
     ] as const) {

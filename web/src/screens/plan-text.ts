@@ -1,10 +1,16 @@
 import type { Group, PlanGroup, PlanOrder } from '../api/types.ts'
 import { formatDkkShort } from '../lib/format.ts'
+import { buyerNames } from '../lib/labels.ts'
 
 export const groupNames: Record<Group, string> = {
   compare: 'All shops',
   bambulab: 'Bambu Lab',
   aliexpress: 'AliExpress',
+}
+
+/** Names a group of the plan by who buys it, and by its shop if it has only one. */
+export function groupTitle({ buyer, group }: PlanGroup): string {
+  return group === 'compare' ? buyerNames[buyer] : `${buyerNames[buyer]}, from ${groupNames[group]}`
 }
 
 /** Saved against buying each item where it is cheapest, or the closest other plan. */

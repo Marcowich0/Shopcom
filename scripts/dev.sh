@@ -64,11 +64,13 @@ until "$work/shopcom" healthcheck 2>/dev/null; do
 done
 
 if [ "$seed" = yes ]; then
-	post() {
+	send() {
 		curl --silent --show-error --fail --output /dev/null --cookie "$work/cookies" --cookie-jar "$work/cookies" \
 			--header 'X-Shopcom: 1' --header 'Sec-Fetch-Site: same-origin' --header 'Content-Type: application/json' \
-			--data "$2" "$url$1"
+			--request "$1" --data "$3" "$url$2"
 	}
+	post() { send POST "$@"; }
+	patch() { send PATCH "$@"; }
 	post /session "{\"password\":\"$SHOPCOM_INITIAL_PASSWORD\"}"
 	post /items '{"url":"https://www.let-elektronik.dk/shop/bme280","priority":"later"}'
 	post /items '{"url":"https://www.aliexpress.com/item/1005009244465273.html"}'
@@ -80,6 +82,14 @@ if [ "$seed" = yes ]; then
 	post /items '{"url":"https://www.csmegastore.dk/i/9150907/ironwolf-8tb","quantity":2}'
 	post /items '{"url":"https://www.power.dk/smart-home/tp-link-tapo-p110/p-1580321/"}'
 	post /items '{"url":"https://www.proshop.dk/Hukommelseskort/SANDISK-High-Endurance/2773177"}'
+
+	# Items have the numbers 1 to 10, in this order.
+	post /projects '{"name":"Home server"}'
+	post /projects '{"name":"3D printer"}'
+	patch /items/3 '{"projectId":2}'
+	patch /items/7 '{"projectId":2,"buyer":"company"}'
+	patch /items/8 '{"projectId":1,"buyer":"company"}'
+	patch /items/10 '{"projectId":1}'
 fi
 
 echo "Shopcom with fake shops: http://localhost:$SHOPCOM_PORT  password: $SHOPCOM_INITIAL_PASSWORD" >&2

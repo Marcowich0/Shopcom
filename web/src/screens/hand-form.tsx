@@ -4,13 +4,13 @@ import { addItem } from '../api/actions.ts'
 import { useData } from '../api/cache.ts'
 import type { NewItem, Priority, Settings, Shop } from '../api/types.ts'
 import { dismissAdding, useAdding } from '../lib/adding.ts'
-import { itemTitle, parseDkk } from '../lib/format.ts'
+import { parseDkk } from '../lib/format.ts'
 import { findLink, hostOf, productNameFrom, shopNameFrom } from '../lib/link.ts'
 import { Note } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { Dialog } from '../ui/dialog.tsx'
 import { AmountInput, amountError, Field, Segmented, Stepper, TextInput, useFieldProps } from '../ui/field.tsx'
-import { toast } from '../ui/toast.ts'
+import { toastAdded } from './added.ts'
 
 /** Focuses the first field with an error, after it is on screen. */
 // oxlint-disable-next-line react/only-export-components
@@ -105,9 +105,7 @@ export function HandForm({ url = '', onClose }: { url?: string; onClose: () => v
       const { item, existed } = await addItem(body)
       if (failed) dismissAdding(failed.id)
       onClose()
-      toast(existed ? `${itemTitle(item)} is already on your list.` : `Added ${itemTitle(item)}.`, {
-        action: { label: 'Open', run: () => void navigate(`/items/${item.id}`) },
-      })
+      toastAdded(item, existed, { label: 'Open', run: () => void navigate(`/items/${item.id}`) })
     } catch (error) {
       setBusy(false)
       setFailure((error as Error).message)

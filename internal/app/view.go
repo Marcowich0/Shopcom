@@ -2,6 +2,7 @@ package app
 
 import (
 	"cmp"
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -41,6 +42,9 @@ type ItemSummary struct {
 	Status          string     `json:"status"`
 	OutOfStock      bool       `json:"outOfStock"`
 	CreatedAt       time.Time  `json:"createdAt"`
+
+	Project *ProjectRef `json:"project"`
+	Buyer   string      `json:"buyer"`
 }
 
 // Item is an item with everything about it.
@@ -159,6 +163,7 @@ type listed struct {
 	searches map[int64][]store.Search
 	failed   map[int64]bool  // pictures
 	units    map[int64]int64 // how many units count for the quantity discount, by offer
+	projects map[int64]*ProjectRef
 }
 
 func (a *App) load(tx *store.Tx) (*listed, error) {
@@ -168,6 +173,9 @@ func (a *App) load(tx *store.Tx) (*listed, error) {
 		return nil, err
 	}
 	if l.failed, err = tx.FailedImages(); err != nil {
+		return nil, err
+	}
+	if l.projects, err = projectRefs(tx); err != nil {
 		return nil, err
 	}
 	offers, err := tx.ActiveOffers()
@@ -188,16 +196,76 @@ func (a *App) load(tx *store.Tx) (*listed, error) {
 	return l, nil
 }
 
-// together returns how many units count for the quantity discount of each offer. Bambu
-// Lab counts all variants of a product in one order. Everything in that group that is to
-// be bought now is one order, so those are added up. Elsewhere it is the item's quantity.
+// of returns the part of l that one buyer pays for, which is planned on its own.
+func (l *listed) of(buyer string) *listed {
+	part := *l
+	part.items = nil
+	for _, i := range l.items {
+		if i.Buyer == buyer {
+			part.items = append(part.items, i)
+		}
+	}
+	return &part
+}
+
+// twins returns the items of one buyer that are the same product, added more than once,
+// and are to be bought now. They are ordered together. Every such item is in one group,
+// mostly alone. offers holds the offers that the plan may use, in the same order for each
+// item in a group.
+func (l *listed) twins() (groups [][]store.Item, offers map[int64][]store.Offer) {
+	offers = map[int64][]store.Offer{}
+	known := map[string]int{}
+	for _, i := range l.items {
+		if i.Priority != Now || i.NeedsChoice {
+			continue
+		}
+		looks := map[int64]string{} // what the plan knows about each offer
+		linked := false
+		for _, o := range l.offers[i.ID] {
+			if o.State != store.Accepted {
+				continue
+			}
+			p := l.price(o, 1)
+			b, _ := json.Marshal([]any{o.ShopID, o.URL, o.VariantID, o.Variant, p.dkk, p.manual, p.estimate, o.QuantityPrices, o.Stock, l.shipping(o)})
+			looks[o.ID] = string(b)
+			linked = linked || o.URL != ""
+			offers[i.ID] = append(offers[i.ID], o)
+		}
+		slices.SortStableFunc(offers[i.ID], func(a, b store.Offer) int { return strings.Compare(looks[a.ID], looks[b.ID]) })
+		key := i.Buyer + "\n" + string(i.Group)
+		for _, o := range offers[i.ID] {
+			key += "\n" + looks[o.ID]
+		}
+		// Without a link, two different products can look the same.
+		if n, ok := known[key]; ok && linked {
+			groups[n] = append(groups[n], i)
+			continue
+		}
+		known[key] = len(groups)
+		groups = append(groups, []store.Item{i})
+	}
+	return groups, offers
+}
+
+// quantityOf returns how many units items are together.
+func quantityOf(items []store.Item) (sum int64) {
+	for _, i := range items {
+		sum += i.Quantity
+	}
+	return sum
+}
+
+// together returns how many units count for the quantity discount of each offer. That is
+// the quantity of the item and its twins. Bambu Lab counts all variants of a product in
+// one order. Everything of one buyer in that group that is to be bought now is one order,
+// so those are added up.
 func (l *listed) together() map[int64]int64 {
 	units := map[int64]int64{}
 	page := func(o store.Offer) string {
 		link, _, _ := strings.Cut(o.URL, "?")
 		return link
 	}
-	now := map[int64]string{} // the page of each offer that will be bought
+	now := map[int64]string{} // the buyer and page of each offer that will be bought
 	sums := map[string]int64{}
 	for _, i := range l.items {
 		var usable []store.Offer
@@ -209,12 +277,21 @@ func (l *listed) together() map[int64]int64 {
 		}
 		// With several offers to choose from, it is not known yet which it will be.
 		if i.Group == shop.GroupBambuLab && i.Priority == Now && !i.NeedsChoice && len(usable) == 1 && usable[0].URL != "" {
-			now[usable[0].ID] = page(usable[0])
-			sums[page(usable[0])] += i.Quantity
+			order := i.Buyer + " " + page(usable[0])
+			now[usable[0].ID] = order
+			sums[order] += i.Quantity
 		}
 	}
-	for offer, link := range now {
-		units[offer] = sums[link]
+	groups, offers := l.twins()
+	for _, items := range groups {
+		for _, i := range items {
+			for _, o := range offers[i.ID] {
+				units[o.ID] = quantityOf(items)
+			}
+		}
+	}
+	for offer, order := range now {
+		units[offer] = sums[order]
 	}
 	return units
 }
@@ -239,7 +316,7 @@ func imageURL(id int64, failed map[int64]bool) *string {
 func (l *listed) summary(i store.Item) ItemSummary {
 	s := ItemSummary{
 		ID: i.ID, Name: i.Name, Variant: text(i.Variant), ImageURL: l.image(i.ImageID), Brand: text(i.Brand), Priority: i.Priority,
-		Quantity: i.Quantity, Group: i.Group, CreatedAt: i.CreatedAt,
+		Quantity: i.Quantity, Group: i.Group, CreatedAt: i.CreatedAt, Project: l.projects[i.ProjectID], Buyer: i.Buyer,
 	}
 	inStock := false
 	for _, o := range l.offers[i.ID] {

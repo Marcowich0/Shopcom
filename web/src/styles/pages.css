@@ -350,3 +350,88 @@
 .share > .form-actions {
   margin-top: var(--s4);
 }
+
+/* Projects */
+
+.projects {
+  display: grid;
+  gap: var(--s4);
+}
+
+.project {
+  padding: var(--s4);
+}
+
+.project-totals {
+  margin-bottom: var(--s6);
+}
+
+.project-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
+.project-head h2 {
+  min-width: 0;
+}
+
+.project-actions {
+  display: flex;
+  flex: none;
+  margin: -8px -8px 0 0;
+}
+
+.project-costs {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(9.5rem, 100%), 1fr));
+  gap: var(--s4);
+  margin-top: var(--s3);
+}
+
+.project-costs dt,
+.project-note,
+.project-split {
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.project-costs .price {
+  font-size: var(--text-l);
+  font-weight: var(--bold);
+}
+
+.project-split {
+  display: grid;
+  justify-items: start;
+}
+
+.project-split .link {
+  min-height: 28px;
+}
+
+@media (hover: none) {
+  .project-split .link {
+    min-height: 44px;
+  }
+}
+
+.project-note {
+  margin-top: var(--s4);
+  color: var(--ink-3);
+}
+
+.history-filter {
+  margin-bottom: var(--s5);
+}
+
+.purchase-buyer {
+  margin-top: 2px;
+}
+
+@media (min-width: 64rem) {
+  .project {
+    padding: var(--s5);
+  }
+}

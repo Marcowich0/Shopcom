@@ -29,6 +29,21 @@ RS is also left out, because both block automated requests.
 
 Prices refresh once a day and when Marc asks.
 
+## Projects and buyers
+
+Added by Marc on 2026-12-26. Each item has two labels, both set by hand:
+
+- **Project:** what it is for, or none. Projects are only for Marc's own overview, and
+  never change what is recommended.
+- **Buyer:** Personal or Company. These are always separate orders at the shops, each with
+  its own plan, shipping and Purchased button. Company prices include VAT too.
+
+New items are Personal, without a project. The same product can be on the list several
+times as separate items, each with its own quantity, project and buyer.
+
+Both labels can be corrected after buying. Shipping is not divided between projects; it is
+shown as an amount of its own.
+
 ## Shops
 
 "Automatic" means the app does it without Marc typing anything.
@@ -116,11 +131,15 @@ The links:
 
 ## Screens
 
-- **List:** all items with image, best price, shop and priority. Add field on top.
+- **List:** all items with image, best price, shop, priority, project and buyer, and a
+  filter for the last two. Add field on top.
 - **Item:** prices per shop, matches to confirm, notes and a simple price history.
 - **Buying plan:** one card per shop with items, shipping and total, links, and the
-  Purchased button. Shows the saving compared with other plans.
-- **History:** purchased items with price, shop and date.
+  Purchased button, for Personal and Company apart. Shows the saving compared with other
+  plans.
+- **Projects:** what each project has cost, and what is still on the list for it, split
+  into Personal and Company.
+- **History:** purchased items with price, shop, date, project and buyer.
 - **Settings:** shops, shipping rules, API keys, password.
 
 ### Quality bar

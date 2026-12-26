@@ -2,6 +2,7 @@
 // and puts the old state back if the server says no.
 
 import type { Patch } from '../lib/store.ts'
+import type { Labels } from '../lib/labels.ts'
 import { store } from './cache.ts'
 import { request, send } from './client.ts'
 import type {
@@ -15,6 +16,7 @@ import type {
   Plan,
   PlanGroup,
   PlanOrder,
+  ProjectRef,
   Purchase,
   PurchasesResponse,
   Refresh,
@@ -41,7 +43,7 @@ function keep(item: Item): Item {
         : [summaryOf(item), ...data.items],
     }
   })
-  store.invalidate('/plan')
+  store.invalidate('/plan', '/projects')
   return item
 }
 
@@ -74,6 +76,20 @@ export function changeItem(id: number, change: ItemPatch): Promise<Item> {
   })
 }
 
+export function labelItem(id: number, labels: Labels): Promise<Item> {
+  const { project, buyer } = labels
+  return store.mutate({
+    scope: itemKey(id),
+    patches: patchItem(id, labels),
+    send: () => send<Item>('PATCH', itemKey(id), { projectId: project?.id ?? null, buyer }),
+    done: keep,
+    outdates: ['/plan'],
+  })
+}
+
+/** Adds an item once more, for another project or buyer. */
+export const copyItem = async (id: number): Promise<Item> => keep(await send<Item>('POST', `${itemKey(id)}/copy`))
+
 export function deleteItem(id: number): Promise<void> {
   return store.mutate({
     scope: itemKey(id),
@@ -90,7 +106,7 @@ export function deleteItem(id: number): Promise<void> {
         items: data.items.filter((item) => item.id !== id),
       }))
       store.remove(itemKey(id))
-      store.invalidate('/plan')
+      store.invalidate('/plan', '/projects')
     },
   })
 }
@@ -111,12 +127,12 @@ export async function refreshItem(id: number): Promise<void> {
   await itemAction(id, 'refresh')
   store.invalidate('/items')
   await store.fetch('/items')
-  store.invalidate(itemKey(id), '/plan')
+  store.invalidate(itemKey(id), '/plan', '/projects')
 }
 
 /** After prices were checked, every item and the plan can be different. */
 export function pricesChecked() {
-  store.invalidate('/plan', ...store.keys().filter((key) => key.startsWith('/items/')))
+  store.invalidate('/plan', '/projects', ...store.keys().filter((key) => key.startsWith('/items/')))
 }
 
 export const addOffer = (id: number, offer: NewOffer) => itemAction(id, 'offers', offer)
@@ -164,14 +180,14 @@ export async function refreshAll(): Promise<void> {
  * Moves one shop's lines to the history. The server gets what was on screen, and refuses
  * with a `conflict` when that is no longer the plan.
  */
-export async function purchase(group: PlanGroup['group'], order: PlanOrder): Promise<Purchase> {
+export async function purchase({ group, buyer }: PlanGroup, order: PlanOrder): Promise<Purchase> {
   const { shopId } = order
   const bought = new Set(order.lines.map((line) => line.itemId))
   // Until the server has worked out the plan without these items, the rest of it stands.
   const planLeft = (plan: Plan): Plan => ({
     ...plan,
     groups: plan.groups.map((other) =>
-      other.group === group && other.orders.some((o) => o.shopId === shopId)
+      other.group === group && other.buyer === buyer && other.orders.some((o) => o.shopId === shopId)
         ? {
             ...other,
             orders: other.orders.filter((o) => o.shopId !== shopId),
@@ -197,6 +213,7 @@ export async function purchase(group: PlanGroup['group'], order: PlanOrder): Pro
     send: () =>
       send<{ purchase: Purchase }>('POST', '/purchases', {
         shopId,
+        buyer,
         group,
         shippingDkk: order.shippingDkk,
         lines: order.lines.map(({ itemId, offerId, quantity, unitDkk }) => ({ itemId, offerId, quantity, unitDkk })),
@@ -209,7 +226,7 @@ export async function purchase(group: PlanGroup['group'], order: PlanOrder): Pro
       }))
     },
   })
-  store.invalidate('/plan')
+  store.invalidate('/plan', '/projects')
   return made
 }
 
@@ -223,9 +240,43 @@ export function undoPurchase(id: number): Promise<void> {
     send: () => send<void>('DELETE', `/purchases/${id}`),
     done: () => {
       store.update('/purchases', without)
-      store.invalidate('/items', '/plan')
+      store.invalidate('/items', '/plan', '/projects')
     },
   })
+}
+
+/** Corrects who paid for a purchase, or which project an item in it was for. */
+export async function filePurchase(
+  id: number,
+  change: { buyer: Purchase['buyer'] } | { lines: { itemId: number; projectId: number | null }[] },
+): Promise<void> {
+  const { purchase: filed } = await send<{ purchase: Purchase }>('PATCH', `/purchases/${id}`, change)
+  store.update<PurchasesResponse>('/purchases', (data) => ({
+    purchases: data.purchases.map((other) => (other.id === id ? filed : other)),
+  }))
+  store.invalidate('/projects')
+}
+
+/** Makes a project, or finds the one that has this name. */
+export async function addProject(name: string): Promise<ProjectRef> {
+  const project = await send<ProjectRef>('POST', '/projects', { name })
+  store.invalidate('/projects')
+  return project
+}
+
+/** The name is shown with every item and purchase, so those are asked for again. */
+function projectChanged() {
+  store.invalidate('/projects', '/items', '/purchases', ...store.keys().filter((key) => key.startsWith('/items/')))
+}
+
+export async function renameProject(id: number, name: string): Promise<void> {
+  await send<ProjectRef>('PATCH', `/projects/${id}`, { name })
+  projectChanged()
+}
+
+export async function deleteProject(id: number): Promise<void> {
+  await send<void>('DELETE', `/projects/${id}`)
+  projectChanged()
 }
 
 export async function saveShippingRule(

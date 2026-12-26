@@ -1,5 +1,6 @@
+import { useState } from 'react'
 import { Link } from 'react-router'
-import { undoPurchase } from '../api/actions.ts'
+import { filePurchase, undoPurchase } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
 import type { Purchase, PurchasesResponse } from '../api/types.ts'
 import { useBusy } from '../lib/busy.ts'
@@ -8,10 +9,19 @@ import { keepFocus } from '../lib/focus.ts'
 import { Empty, LoadError, Loading, PageHead, Price, ProductImage, ShopLink, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
 import { toast } from '../ui/toast.ts'
+import { useLabelFilter } from '../lib/filter.ts'
+import { buyerNames, inProject, isFiltering, type LabelFilter, noFilter, ofBuyer } from '../lib/labels.ts'
+import { FilterFields, LabelsButton, LabelsDialog } from './labels.tsx'
 
 export function HistoryScreen() {
   const { data, error, at } = useData<PurchasesResponse>('/purchases')
   const retry = () => void store.fetch('/purchases')
+  const [filter, setFilter] = useLabelFilter()
+  const filtering = isFiltering(filter)
+  const labelled =
+    filtering ||
+    data?.purchases.some(({ buyer, lines }) => buyer === 'company' || lines.some((line) => line.project !== null))
+  const shown = data ? data.purchases.flatMap((purchase) => shownOf(purchase, filter)) : []
 
   return (
     <div className="reading">
@@ -31,17 +41,37 @@ export function HistoryScreen() {
             paid.
           </Empty>
         ) : (
-          byMonth(data.purchases).map(({ month, purchases, totalDkk }) => (
-            <section className="month" key={month}>
-              <header>
-                <h2>{month}</h2>
-                <p>{formatDkk(totalDkk)}</p>
-              </header>
-              {purchases.map((purchase) => (
-                <PurchaseCard key={purchase.id} purchase={purchase} />
-              ))}
-            </section>
-          ))
+          <>
+            {labelled && (
+              <div className="history-filter">
+                <FilterFields filter={filter} onChange={setFilter} />
+              </div>
+            )}
+            {shown.length === 0 && (
+              <div className="list-none">
+                <p role="status">Nothing was bought for this project and buyer.</p>
+                <Button
+                  onClick={() => {
+                    setFilter(noFilter)
+                    keepFocus()
+                  }}
+                >
+                  Show everything
+                </Button>
+              </div>
+            )}
+            {byMonth(shown).map(({ month, purchases, totalDkk }) => (
+              <section className="month" key={month}>
+                <header>
+                  <h2>{month}</h2>
+                  <p>{formatDkk(totalDkk)}</p>
+                </header>
+                {purchases.map((purchase) => (
+                  <PurchaseCard key={purchase.id} purchase={purchase} />
+                ))}
+              </section>
+            ))}
+          </>
         )
       ) : error ? (
         <LoadError error={error} retry={retry} what="the history" />
@@ -52,8 +82,20 @@ export function HistoryScreen() {
   )
 }
 
-function byMonth(purchases: Purchase[]) {
-  const months: { month: string; purchases: Purchase[]; totalDkk: number }[] = []
+/** `partOfDkk` is what the whole order cost, when only the items of one project are shown. */
+type Shown = Purchase & { partOfDkk?: number }
+
+function shownOf(purchase: Purchase, filter: LabelFilter): Shown[] {
+  if (!ofBuyer(purchase.buyer, filter)) return []
+  if (filter.project === null) return [purchase]
+  const lines = purchase.lines.filter((line) => inProject(line.project, filter))
+  if (lines.length === 0) return []
+  const itemsDkk = lines.reduce((sum, line) => sum + line.totalDkk, 0)
+  return [{ ...purchase, lines, totalDkk: itemsDkk, partOfDkk: purchase.totalDkk }]
+}
+
+function byMonth(purchases: Shown[]) {
+  const months: { month: string; purchases: Shown[]; totalDkk: number }[] = []
   for (const purchase of purchases) {
     const month = formatMonth(purchase.at)
     let last = months.at(-1)
@@ -67,8 +109,11 @@ function byMonth(purchases: Purchase[]) {
   return months
 }
 
-function PurchaseCard({ purchase }: { purchase: Purchase }) {
+function PurchaseCard({ purchase }: { purchase: Shown }) {
   const [busy, run] = useBusy()
+  // The item whose project is being corrected, or the buyer of the whole order.
+  const [filing, setFiling] = useState<Purchase['lines'][number] | 'buyer' | null>(null)
+  const { partOfDkk } = purchase
   const undo = async () => {
     keepFocus()
     if (await run(() => undoPurchase(purchase.id))) {
@@ -85,18 +130,21 @@ function PurchaseCard({ purchase }: { purchase: Purchase }) {
               {formatDate(purchase.at)} at {formatTime(purchase.at)}
             </time>
           </p>
+          <button type="button" className="labels labels-button purchase-buyer" onClick={() => setFiling('buyer')}>
+            <span className="label-project">{buyerNames[purchase.buyer]}</span>
+            <span className="hidden">: change who bought this at {purchase.shopName}</span>
+          </button>
         </div>
         <Price dkk={purchase.totalDkk} />
       </header>
       <ul>
-        {purchase.lines.map((line, index) => (
-          // Two lines can be the same product, and the list never changes.
-          // oxlint-disable-next-line react/no-array-index-key
-          <li className="purchase-line" key={index}>
+        {purchase.lines.map((line) => (
+          <li className="purchase-line" key={line.itemId}>
             <ProductImage src={line.imageUrl} size="small" />
             <div>
               <p className="purchase-name">{keepUnits(line.name)}</p>
               <Variant of={line.variant} />
+              <LabelsButton project={line.project} name={line.name} onClick={() => setFiling(line)} />
               {line.url && (
                 <ShopLink href={line.url} label={`Open at ${purchase.shopName}: ${itemTitle(line)}`}>
                   Open
@@ -115,13 +163,40 @@ function PurchaseCard({ purchase }: { purchase: Purchase }) {
         ))}
       </ul>
       <footer className="purchase-foot">
-        <p>{purchase.shippingDkk === 0 ? 'Free shipping' : `Shipping ${formatDkk(purchase.shippingDkk)}`}</p>
-        {purchase.canUndo && (
+        <p>
+          {partOfDkk !== undefined
+            ? `From an order of ${formatDkk(partOfDkk)} with shipping`
+            : purchase.shippingDkk === 0
+              ? 'Free shipping'
+              : `Shipping ${formatDkk(purchase.shippingDkk)}`}
+        </p>
+        {purchase.canUndo && partOfDkk === undefined && (
           <Button size="small" busy={busy} writes onClick={() => void undo()}>
             Undo<span className="hidden"> the purchase from {purchase.shopName}</span>
           </Button>
         )}
       </footer>
+      {filing === 'buyer' ? (
+        <LabelsDialog
+          title="Buyer"
+          name={`${purchase.shopName}, ${formatDate(purchase.at)}`}
+          labels={{ buyer: purchase.buyer }}
+          onSave={async ({ buyer }) => buyer && filePurchase(purchase.id, { buyer })}
+          onClose={() => setFiling(null)}
+        />
+      ) : (
+        filing && (
+          <LabelsDialog
+            title="Project"
+            name={itemTitle(filing)}
+            labels={{ project: filing.project }}
+            onSave={({ project }) =>
+              filePurchase(purchase.id, { lines: [{ itemId: filing.itemId, projectId: project?.id ?? null }] })
+            }
+            onClose={() => setFiling(null)}
+          />
+        )
+      )}
     </article>
   )
 }

@@ -5,6 +5,7 @@ import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type { Item, ItemsResponse, ItemSummary, Priority, SearchedShop } from '../api/types.ts'
 import { useBusy } from '../lib/busy.ts'
+import { chooseLabels } from '../lib/labelling.ts'
 import { count, itemTitle, keepUnits, variantText } from '../lib/format.ts'
 import { Empty, LoadError, Loading, ProductImage, Skeleton, StaleNote, Variant } from '../ui/bits.tsx'
 import { Button } from '../ui/button.tsx'
@@ -13,6 +14,8 @@ import { Segmented, Stepper } from '../ui/field.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
 import { EditItemDialog, Notes } from './item-details.tsx'
+import { LabelsButton } from './labels.tsx'
+import { addAgain } from './added.ts'
 import { Matches } from './item-matches.tsx'
 import { Prices } from './item-prices.tsx'
 import { VariantDialog } from './item-variants.tsx'
@@ -111,6 +114,7 @@ function ItemHead({
   onChoose: () => void
 }) {
   const [refreshing, refresh] = useBusy()
+  const [copying, copy] = useBusy()
   const [dialog, setDialog] = useState<'edit' | 'delete' | null>(null)
   const navigate = useNavigate()
 
@@ -143,6 +147,14 @@ function ItemHead({
             </div>
           )}
         </div>
+        <div className="item-head-labels">
+          <LabelsButton
+            project={item.project}
+            buyer={item.buyer}
+            name={item.name}
+            onClick={() => chooseLabels(item.id)}
+          />
+        </div>
         {full && <Facts item={full} />}
         <div className="item-choices">
           <Segmented<Priority>
@@ -174,6 +186,16 @@ function ItemHead({
               onClick={() => full && setDialog('edit')}
             >
               Edit
+            </Button>
+            <Button
+              size="small"
+              icon="copy"
+              busy={copying}
+              writes
+              title="Adds the same product as a separate item, for another project or buyer"
+              onClick={() => void copy(() => addAgain(item))}
+            >
+              Add again
             </Button>
             <Button size="small" icon="trash" writes onClick={() => setDialog('delete')}>
               Delete

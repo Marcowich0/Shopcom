@@ -304,7 +304,7 @@ func (w *world) plan() PlanGroup {
 
 // asOrder is the order that the web app sends for one in the plan.
 func asOrder(g PlanGroup, o PlanOrder) Order {
-	out := Order{ShopID: o.ShopID, Group: g.Group, ShippingDKK: o.ShippingDKK}
+	out := Order{ShopID: o.ShopID, Buyer: g.Buyer, Group: g.Group, ShippingDKK: o.ShippingDKK}
 	for _, l := range o.Lines {
 		out.Lines = append(out.Lines, OrderLine{l.ItemID, l.OfferID, l.Quantity, l.UnitDKK})
 	}

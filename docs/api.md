@@ -28,6 +28,7 @@ except `GET /api/health`, `GET /api/session` and `POST /api/session` needs a log
 ```ts
 type Priority = 'now' | 'later'
 type Group = 'compare' | 'bambulab' | 'aliexpress'
+type Buyer = 'personal' | 'company'
 type Stock = 'in_stock' | 'out_of_stock' | 'unknown'
 type Money = { minor: number; currency: string }
 
@@ -55,6 +56,7 @@ type Offer = {
   matchReason: string | null; ean: string | null; mpn: string | null
   checkedAt: string | null; error: string | null
 }
+type ProjectRef = { id: number; name: string }
 type ItemSummary = {
   id: number; name: string; imageUrl: string | null; brand: string | null
   priority: Priority; quantity: number; group: Group
@@ -64,6 +66,7 @@ type ItemSummary = {
   status: 'ready' | 'searching' | 'needs_variant' | 'needs_price'
   outOfStock: boolean            // out of stock at every shop
   createdAt: string
+  project: ProjectRef | null; buyer: Buyer
 }
 type Item = ItemSummary & {
   ean: string | null; mpn: string | null; notes: string
@@ -86,8 +89,9 @@ type Item = ItemSummary & {
 | `GET /items` | | `{ items: ItemSummary[], refresh: Refresh }` |
 | `POST /items` | `{ url }` or `{ name, … }` as below | 201 `Item`. Adding a link already on the list returns 200 and the existing item |
 | `GET /items/{id}` | | `Item` |
-| `PATCH /items/{id}` | any of `name, brand, ean, mpn, imageUrl, quantity, priority, notes` | `Item` |
+| `PATCH /items/{id}` | any of `name, brand, ean, mpn, imageUrl, quantity, priority, notes, projectId, buyer` | `Item` |
 | `DELETE /items/{id}` | | 204 |
+| `POST /items/{id}/copy` | | 201 `Item`. The same product as a separate item. See below |
 | `POST /items/{id}/variant` | `{ variantId }` | `Item` |
 | `POST /items/{id}/search` | | 202 `Item`. Searches the other shops again |
 | `POST /items/{id}/refresh` | | 202 `Item` |
@@ -96,9 +100,14 @@ type Item = ItemSummary & {
 | `DELETE /offers/{id}` | | `Item`. It is not suggested again |
 | `POST /refresh` | | 202 `{ refresh: Refresh }`. Refreshes every item |
 | `GET /plan` | | `Plan` |
-| `POST /purchases` | `{ shopId, group, lines: [{ itemId, offerId }] }` | 201 `{ purchase: Purchase }`. The same order again, as from a double click, returns the same purchase. 409 if the list has changed |
+| `POST /purchases` | `{ shopId, buyer, group, lines: [{ itemId, offerId }] }` | 201 `{ purchase: Purchase }`. The same order again, as from a double click, returns the same purchase. 409 if the list has changed |
 | `GET /purchases` | | `{ purchases: Purchase[] }`, newest first |
+| `PATCH /purchases/{id}` | `{ buyer?, lines?: [{ itemId, projectId }] }` | `{ purchase: Purchase }`. Corrects who bought it and what for. `projectId: null` is no project |
 | `DELETE /purchases/{id}` | | 204. Undo: the items go back on the list |
+| `GET /projects` | | `Projects` |
+| `POST /projects` | `{ name }` | 201 `ProjectRef`, or 200 with the one that has the name already, whatever its capital letters |
+| `PATCH /projects/{id}` | `{ name }` | `ProjectRef`. 409 if another project has the name |
+| `DELETE /projects/{id}` | | 204. Its items and purchases stay, without a project |
 | `GET /settings` | | `{ shops: Shop[], keys: { farnell: { set: boolean, hint: string \| null } }, rates: { date: string \| null }, version: string }` |
 | `PATCH /shops/{id}` | `{ shippingFeeDkk, freeShippingFromDkk }`, both null to clear the rule | `Shop` |
 | `PUT /keys/{name}` | `{ value }` | 204. The key is never sent back |
@@ -113,9 +122,12 @@ was found, the error is returned and the web app offers the form for typing it i
 With a link, `quantity` and `priority` may be sent too. A link to a product that is on
 the list through another shop adds that shop to the item, and returns 200.
 
-`PATCH /items/{id}`: `null` clears `brand`, `ean`, `mpn` and `imageUrl`. A new `brand`,
+`PATCH /items/{id}`: `null` clears `brand`, `ean`, `mpn`, `imageUrl` and `projectId`. A new `brand`,
 `ean` or `mpn` starts a new search and judges the suggestions again, but never changes
 what Marc has answered.
+
+`POST /items/{id}/copy`: the copy knows the same offers, prices and answers, but starts like
+any new item: Buy now, quantity 1, personal, no project and no notes. No shop is asked.
 
 `PATCH /offers/{id}`:
 
@@ -149,7 +161,7 @@ type PlanOrder = {
   freeShippingRemainingDkk: number | null
 }
 type PlanGroup = {
-  group: Group; orders: PlanOrder[]
+  buyer: Buyer; group: Group; orders: PlanOrder[]
   itemsDkk: number; shippingDkk: number; totalDkk: number; estimate: boolean
   proven: boolean
   comparisons: { kind: 'cheapest_per_item' | 'single_shop'; shopName: string | null
@@ -159,12 +171,27 @@ type PlanGroup = {
   unavailable: { itemId: number; name: string; imageUrl: string | null
                  reason: 'out_of_stock' | 'no_price' | 'needs_variant' }[]
 }
-type Plan = { groups: PlanGroup[]; computedAt: string }   // compare first
+// Personal first, and compare first for each buyer. The personal compare group is always
+// there, the others only when there is something in them.
+type Plan = { groups: PlanGroup[]; computedAt: string }
 
 type Purchase = {
-  id: number; shopId: string; shopName: string; at: string
-  lines: { name: string; imageUrl: string | null; url: string | null; quantity: number; unitDkk: number; totalDkk: number }[]
+  id: number; shopId: string; shopName: string; buyer: Buyer; at: string
+  lines: { itemId: number; project: ProjectRef | null; name: string; imageUrl: string | null; url: string | null; quantity: number; unitDkk: number; totalDkk: number }[]
   itemsDkk: number; shippingDkk: number; totalDkk: number; canUndo: boolean
+}
+
+// All without shipping, which is only known for a whole order. `planned` is what is on the
+// list, Later included, at its best price now. Items without a price are only counted.
+type Split = { personalDkk: number; companyDkk: number }
+type Costs = {
+  spent: Split; planned: Split
+  boughtCount: number; listCount: number; unpricedCount: number   // items, not pieces
+}
+type Projects = {
+  projects: (ProjectRef & Costs)[]
+  none: Costs               // what has no project
+  shipping: Split           // paid for all purchases
 }
 ```
 
@@ -180,7 +207,8 @@ These extend the types above; server and web app both follow them.
   `vatAdded` stays and equals `vat === 'added'`.
 - `Offer.quantityPrices: { from: number; priceDkk: number }[]` holds the shop's
   quantity discounts (empty when none). `best.priceDkk` and `PlanLine.unitDkk` are the unit
-  price at the item's quantity. A manual price ignores them.
+  price at the item's quantity, together with other items on the list for the same product
+  and buyer that are bought at the same time. A manual price ignores them.
 - `PlanOrder.shippingEstimate` is also true when the page states only the cheapest
   delivery without saying it is home delivery.
 - `POST /purchases` carries what was on screen: `lines: [{ itemId, offerId, quantity,

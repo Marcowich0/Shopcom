@@ -193,4 +193,15 @@ CREATE TABLE purchase_lines (
 	PRIMARY KEY (purchase_id, pos)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX purchase_lines_by_image ON purchase_lines (image_id);
+`, `
+CREATE TABLE projects (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL UNIQUE,
+	created_at INTEGER NOT NULL
+) STRICT;
+
+-- Both also count for a purchase: its items stay here, and history reads them.
+ALTER TABLE items ADD COLUMN project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL;
+ALTER TABLE items ADD COLUMN buyer TEXT NOT NULL DEFAULT 'personal' CHECK (buyer IN ('personal', 'company'));
+CREATE INDEX items_by_project ON items (project_id);
 `}

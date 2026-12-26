@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"time"
 
 	"github.com/Marcowich0/Shopcom/internal/shop"
@@ -10,6 +11,12 @@ import (
 const (
 	Active    = "active"
 	Purchased = "purchased"
+)
+
+// Who pays for an item.
+const (
+	Personal = "personal"
+	Company  = "company"
 )
 
 // Item is something on the list, or bought.
@@ -27,14 +34,16 @@ type Item struct {
 	// The offer that the brand or code was learned from, or 0.
 	BrandOffer, EANOffer, MPNOffer int64
 	CreatedAt                      time.Time
+	ProjectID                      int64 // 0 is none
+	Buyer                          string
 }
 
-const itemColumns = `id, status, name, variant, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice, brand_offer, ean_offer, mpn_offer, created_at`
+const itemColumns = `id, status, name, variant, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice, brand_offer, ean_offer, mpn_offer, created_at, project_id, buyer`
 
 func scanItem(scan func(...any) error) (Item, error) {
 	var i Item
 	err := scan(&i.ID, &i.Status, &i.Name, &i.Variant, &i.Brand, &i.EAN, &i.MPN, &i.Notes, ref{&i.ImageID}, &i.Priority, &i.Quantity,
-		&i.Group, &i.NeedsChoice, ref{&i.BrandOffer}, ref{&i.EANOffer}, ref{&i.MPNOffer}, ms{&i.CreatedAt})
+		&i.Group, &i.NeedsChoice, ref{&i.BrandOffer}, ref{&i.EANOffer}, ref{&i.MPNOffer}, ms{&i.CreatedAt}, ref{&i.ProjectID}, &i.Buyer)
 	return i, err
 }
 
@@ -51,18 +60,62 @@ func (t *Tx) ActiveItem(id int64) (Item, error) {
 // InsertItem adds i and returns its ID.
 func (t *Tx) InsertItem(i Item) (int64, error) {
 	return t.insert(`INSERT INTO items (status, name, variant, brand, ean, mpn, notes, image_id, priority, quantity, grp, needs_choice,
-		brand_offer, ean_offer, mpn_offer, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		brand_offer, ean_offer, mpn_offer, created_at, project_id, buyer)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		i.Status, i.Name, i.Variant, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
-		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), at(i.CreatedAt))
+		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), at(i.CreatedAt), refTo(i.ProjectID), i.Buyer)
 }
 
 // UpdateItem writes every field of i.
 func (t *Tx) UpdateItem(i Item) error {
 	return t.change(`UPDATE items SET status = ?, name = ?, variant = ?, brand = ?, ean = ?, mpn = ?, notes = ?, image_id = ?, priority = ?,
-		quantity = ?, grp = ?, needs_choice = ?, brand_offer = ?, ean_offer = ?, mpn_offer = ? WHERE id = ?`,
+		quantity = ?, grp = ?, needs_choice = ?, brand_offer = ?, ean_offer = ?, mpn_offer = ?, project_id = ?, buyer = ? WHERE id = ?`,
 		i.Status, i.Name, i.Variant, i.Brand, i.EAN, i.MPN, i.Notes, refTo(i.ImageID), i.Priority, i.Quantity, i.Group, i.NeedsChoice,
-		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), i.ID)
+		refTo(i.BrandOffer), refTo(i.EANOffer), refTo(i.MPNOffer), refTo(i.ProjectID), i.Buyer, i.ID)
+}
+
+// CopyItem adds an item with everything that is known about the item id: its offers,
+// choices, answers, searches and prices. The fields of the new item itself are i's.
+func (t *Tx) CopyItem(id int64, i Item) (int64, error) {
+	learned := []*int64{&i.BrandOffer, &i.EANOffer, &i.MPNOffer}
+	var err error
+	if i.ID, err = t.InsertItem(i); err != nil {
+		return 0, err
+	}
+	offers, err := t.OffersOf(id)
+	if err != nil {
+		return 0, err
+	}
+	copies := map[int64]int64{} // the ID of each offer's copy
+	for _, o := range offers {
+		from := o.ID
+		o.ItemID = i.ID
+		if copies[from], err = t.InsertOffer(o); err != nil {
+			return 0, err
+		}
+		err := t.exec(`INSERT INTO price_points (item_id, offer_id, shop_id, at, price, currency, vat_included, dkk)
+			SELECT ?, ?, shop_id, at, price, currency, vat_included, dkk FROM price_points WHERE offer_id = ? ORDER BY id`, i.ID, copies[from], from)
+		if err != nil {
+			return 0, err
+		}
+	}
+	for _, offer := range learned {
+		*offer = copies[*offer]
+	}
+	variants, err := t.Variants(id)
+	if err != nil {
+		return 0, err
+	}
+	for n := range variants {
+		variants[n].OfferID = copies[variants[n].OfferID]
+	}
+	return i.ID, errors.Join(
+		t.UpdateItem(i),
+		t.SetVariants(i.ID, variants),
+		t.exec(`INSERT INTO answers (item_id, shop_id, url, variant, accepted) SELECT ?, shop_id, url, variant, accepted FROM answers WHERE item_id = ?`, i.ID, id),
+		t.exec(`INSERT INTO searches (item_id, shop_id, state, seq, error, error_code, tries, retry_at)
+			SELECT ?, shop_id, state, seq, error, error_code, tries, retry_at FROM searches WHERE item_id = ?`, i.ID, id),
+	)
 }
 
 // DeleteItem removes an item on the list and everything that belongs to it.
