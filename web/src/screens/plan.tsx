@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
-import { changeItem, purchase, undoPurchase } from '../api/actions.ts'
+import { changeItem, purchase, shareOrder, undoPurchase } from '../api/actions.ts'
 import { store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type {
@@ -14,6 +14,7 @@ import type {
   PlanTip,
   PlanUnavailable,
   ProjectRef,
+  Share,
 } from '../api/types.ts'
 import { count, formatDate, formatDkk, formatDkkShort, itemTitle, keepUnits } from '../lib/format.ts'
 import { keepFocus, sameInNextRow } from '../lib/focus.ts'
@@ -35,6 +36,7 @@ import { Button } from '../ui/button.tsx'
 import { Icon } from '../ui/icons.tsx'
 import { toast, toastError } from '../ui/toast.ts'
 import { LabelsText } from './labels.tsx'
+import { SharedOrders, ShareDialog } from './share-order.tsx'
 import { groupNames, groupTitle, savingOf, shippingText } from './plan-text.ts'
 
 export function PlanScreen() {
@@ -42,8 +44,8 @@ export function PlanScreen() {
   const items = useData<ItemsResponse>('/items')
   const retry = () => void store.fetch('/plan')
   const refresh = items.data?.refresh
-  // The shop whose order was refused, because the plan on screen was not the newest.
-  const [refused, setRefused] = useState<string | null>(null)
+  // What was refused, because the plan on screen was not the newest.
+  const [refused, setRefused] = useState<Refusal | null>(null)
 
   if (!data) {
     return (
@@ -68,7 +70,7 @@ export function PlanScreen() {
         )}
       </PageHead>
       <StaleNote error={error} at={at} retry={retry} />
-      {refused && <Refused shopName={refused} />}
+      {refused && <Refused of={refused} />}
       {groups.length === 0 && unavailable.length === 0 ? (
         <Empty
           title="Nothing to buy"
@@ -98,12 +100,15 @@ export function PlanScreen() {
           <Unavailable items={unavailable} listed={listed} />
         </>
       )}
+      <SharedOrders />
     </>
   )
 }
 
-/** Nothing was recorded. The plan below is the new one. */
-function Refused({ shopName }: { shopName: string }) {
+type Refusal = { shopName: string; button: 'Purchased' | 'Share' }
+
+/** Nothing was recorded or shared. The plan below is the new one. */
+function Refused({ of: { shopName, button } }: { of: Refusal }) {
   const note = useRef<HTMLDivElement>(null)
   // In braces: some browsers answer with a promise, which an effect must not return.
   useEffect(() => {
@@ -113,8 +118,11 @@ function Refused({ shopName }: { shopName: string }) {
     <div role="alert" className="plan-refused" ref={note}>
       <Note kind="attention">
         <p>
-          <strong>The plan has changed, so the order from {shopName} was not moved to History.</strong> A price, a
-          quantity or the stock is different now. Look at the new plan below, then press Purchased again.
+          <strong>
+            The plan has changed, so the order from {shopName} was not{' '}
+            {button === 'Share' ? 'shared' : 'moved to History'}.
+          </strong>{' '}
+          A price, a quantity or the stock is different now. Look at the new plan below, then press {button} again.
         </p>
       </Note>
     </div>
@@ -135,7 +143,7 @@ function GroupPlan({
   updating: boolean
   leftOut: number
   listed: Listed
-  onRefused: (shopName: string | null) => void
+  onRefused: (refusal: Refusal | null) => void
 }) {
   const title = groupTitle(group)
   return (
@@ -223,9 +231,11 @@ function OrderCard({
   group: PlanGroup
   updating: boolean
   listed: Listed
-  onRefused: (shopName: string | null) => void
+  onRefused: (refusal: Refusal | null) => void
 }) {
   const [busy, setBusy] = useState(false)
+  const [sharing, setSharing] = useState(false)
+  const [shared, setShared] = useState<Share | null>(null)
   const title = `order-${group.buyer}-${group.group}-${order.shopId}`
   const pieces = order.lines.reduce((sum, line) => sum + line.quantity, 0)
 
@@ -243,9 +253,25 @@ function OrderCard({
       })
     } catch (error) {
       setBusy(false)
-      if (error instanceof ApiError && error.code === 'conflict') onRefused(order.shopName)
-      else toastError(error)
-      store.invalidate('/plan', '/items')
+      refusedOr(error, 'Purchased')
+    }
+  }
+
+  const refusedOr = (error: unknown, button: Refusal['button']) => {
+    if (error instanceof ApiError && error.code === 'conflict') onRefused({ shopName: order.shopName, button })
+    else toastError(error)
+    store.invalidate('/plan', '/items')
+  }
+
+  const share = async () => {
+    setSharing(true)
+    try {
+      setShared(await shareOrder(group, order))
+      onRefused(null)
+    } catch (error) {
+      refusedOr(error, 'Share')
+    } finally {
+      setSharing(false)
     }
   }
 
@@ -277,10 +303,16 @@ function OrderCard({
       </dl>
       <footer className="order-foot">
         <p>Ordered it at {order.shopName}?</p>
-        <Button look="primary" icon="check" busy={busy} aria-disabled={updating} writes onClick={() => void buy()}>
-          Purchased
-        </Button>
+        <div className="order-actions">
+          <Button icon="share" busy={sharing} aria-disabled={updating} writes onClick={() => void share()}>
+            Share
+          </Button>
+          <Button look="primary" icon="check" busy={busy} aria-disabled={updating} writes onClick={() => void buy()}>
+            Purchased
+          </Button>
+        </div>
       </footer>
+      {shared && <ShareDialog share={shared} onClose={() => setShared(null)} />}
     </article>
   )
 }

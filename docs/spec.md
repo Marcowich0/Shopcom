@@ -11,7 +11,7 @@ total, including shipping.
 It has one user, runs at home on Poseidon, and uses no paid services.
 
 **Not in version 1:** alerts, groceries, used goods, gift lists, order tracking,
-placing orders, and sharing with other people. Automatic support for Elgiganten and
+placing orders, and sharing the list with other people. Automatic support for Elgiganten and
 RS is also left out, because both block automated requests.
 
 ## Main flow
@@ -43,6 +43,19 @@ times as separate items, each with its own quantity, project and buyer.
 
 Both labels can be corrected after buying. Shipping is not divided between projects; it is
 shown as an amount of its own.
+
+## Sharing an order
+
+Added by Marc on 2026-12-26. Mostly for company orders that someone else buys.
+
+- Each order in the buying plan has a **Share** button. It gives a link to a page with
+  everything needed to buy that order: shop, pictures, names, variants, quantities, prices
+  with VAT, shipping, total, and a link to each product.
+- The page needs no login, is in English, and shows only that order.
+- It works the same for every shop. Shopcom does not fill the basket at the shop, since that
+  would need something special for each one.
+- The page shows the order as it was when it was shared. The link stops working after 30
+  days, or when Marc stops sharing it. Sharing changes nothing on the list.
 
 ## Shops
 
@@ -136,9 +149,10 @@ The links:
   filtered by project and buyer. Whatever can be done with an item as a whole, such as
   moving, labelling, editing and deleting it, can be done from its row.
 - **Item:** prices per shop, matches to confirm, notes and a simple price history.
-- **Buying plan:** one card per shop with items, shipping and total, links, and the
-  Purchased button, for Personal and Company apart. Shows the saving compared with other
-  plans.
+- **Buying plan:** one card per shop with items, shipping and total, links, and the Share
+  and Purchased buttons, for Personal and Company apart. Shows the saving compared with
+  other plans, and the orders that are shared now.
+- **Shared order:** the page for the person who buys it, without a login.
 - **Projects:** what each project has cost, and what is still on the list for it, split
   into Personal and Company.
 - **History:** purchased items with price, shop, date, project and buyer.
@@ -175,10 +189,14 @@ Shortcut does the same job.
 
 ### Security
 
-- Cloudflare Access is in front, so strangers are stopped before they reach
-  Poseidon. The server also checks the proof Cloudflare sends with each request.
-- Shopcom has its own login too, with a hashed password, limited attempts and
-  secure cookies.
+- Shopcom can be reached from the internet, since shared orders must open for anyone who
+  has the link. Decided by Marc on 2026-12-26; until then, Cloudflare Access was in front.
+- Without the password, a visitor reaches only the login page and an order that they have
+  the link to. Nothing a visitor sends without a login can change anything or make the
+  server fetch an address of their choice.
+- The login has a hashed password, limited attempts and secure cookies.
+- Cloudflare Access can still be put in front. The server then checks the proof it sends
+  with each request, and shared orders only open for those whom Access lets in.
 - The app opens links that are pasted in, so it must refuse addresses on the home
   network, including after redirects.
 - Keys and passwords are never in the repo.

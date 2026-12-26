@@ -65,7 +65,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	case r.Context().Err() != nil:
 		return // the browser is gone
 	default:
-		s.Log.Error("request failed", "method", r.Method, "path", r.URL.Path, "error", err)
+		s.Log.Error("request failed", "method", r.Method, "path", logged(r), "error", err)
 	}
 	body := map[string]any{"error": map[string]string{"code": out.code, "message": out.message}}
 	if err := writeJSON(w, r, out.status, body); err != nil {

@@ -31,7 +31,7 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
-	cookie, err := s.Auth.SignIn(r.Context(), client(r), in.Password)
+	cookie, err := s.Auth.SignIn(r.Context(), s.client(r), in.Password)
 	if err != nil {
 		return s.passwordError(r, err)
 	}
@@ -43,10 +43,10 @@ func (s *Server) passwordError(r *http.Request, err error) error {
 	var limited *auth.LimitedError
 	switch {
 	case errors.Is(err, auth.ErrWrong):
-		s.Log.Warn("wrong password", "client", client(r))
+		s.Log.Warn("wrong password", "client", s.client(r))
 		return &httpError{http.StatusUnauthorized, codeUnauthorized, "The password is wrong."}
 	case errors.As(err, &limited):
-		s.Log.Warn("too many wrong passwords", "client", client(r))
+		s.Log.Warn("too many wrong passwords", "client", s.client(r))
 	case errors.Is(err, auth.ErrWeak):
 		return &app.Error{Code: app.CodeInvalid, Message: "The new password must have 12 to 256 characters."}
 	}
@@ -72,7 +72,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
-	if err := s.Auth.ChangePassword(r, client(r), in.Current, in.Next); err != nil {
+	if err := s.Auth.ChangePassword(r, s.client(r), in.Current, in.Next); err != nil {
 		return s.passwordError(r, err)
 	}
 	return done(w)
@@ -259,7 +259,8 @@ func (s *Server) plan(w http.ResponseWriter, r *http.Request) error {
 	return writeJSON(w, r, http.StatusOK, p)
 }
 
-func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
+// readOrder reads an order in the plan as it was on screen.
+func readOrder(w http.ResponseWriter, r *http.Request) (order app.Order, err error) {
 	var in struct {
 		ShopID      string     `json:"shopId"`
 		Buyer       string     `json:"buyer"`
@@ -273,20 +274,82 @@ func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
 		} `json:"lines"`
 	}
 	if err := readJSON(w, r, &in); err != nil {
-		return err
+		return order, err
 	}
 	if in.ShippingDKK == nil {
-		return &app.Error{Code: app.CodeInvalid, Message: "The order needs shippingDkk."}
+		return order, &app.Error{Code: app.CodeInvalid, Message: "The order needs shippingDkk."}
 	}
-	order := app.Order{ShopID: in.ShopID, Buyer: in.Buyer, Group: in.Group, ShippingDKK: *in.ShippingDKK}
+	order = app.Order{ShopID: in.ShopID, Buyer: in.Buyer, Group: in.Group, ShippingDKK: *in.ShippingDKK}
 	for _, l := range in.Lines {
 		order.Lines = append(order.Lines, app.OrderLine(l))
+	}
+	return order, nil
+}
+
+func (s *Server) buy(w http.ResponseWriter, r *http.Request) error {
+	order, err := readOrder(w, r)
+	if err != nil {
+		return err
 	}
 	p, err := s.App.Buy(r.Context(), order)
 	if err != nil {
 		return err
 	}
 	return writeJSON(w, r, http.StatusCreated, map[string]any{"purchase": p})
+}
+
+// --- Sharing an order ---
+
+func (s *Server) share(w http.ResponseWriter, r *http.Request) error {
+	order, err := readOrder(w, r)
+	if err != nil {
+		return err
+	}
+	made, err := s.App.Share(r.Context(), order)
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusCreated, map[string]any{"share": made})
+}
+
+func (s *Server) shares(w http.ResponseWriter, r *http.Request) error {
+	shares, err := s.App.Shares(r.Context())
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusOK, map[string]any{"shares": shares})
+}
+
+func (s *Server) stopSharing(w http.ResponseWriter, r *http.Request) error {
+	id, err := pathID(r)
+	if err != nil {
+		return err
+	}
+	if err := s.App.StopSharing(r.Context(), id); err != nil {
+		return err
+	}
+	return done(w)
+}
+
+func (s *Server) sharedOrder(w http.ResponseWriter, r *http.Request) error {
+	order, err := s.App.SharedOrder(r.Context(), r.PathValue("token"))
+	if err != nil {
+		return err
+	}
+	return writeJSON(w, r, http.StatusOK, order)
+}
+
+func (s *Server) sharedImage(w http.ResponseWriter, r *http.Request) error {
+	line, err := strconv.Atoi(r.PathValue("line"))
+	if err != nil {
+		return &app.Error{Code: app.CodeNotFound, Message: "This was not found."}
+	}
+	contentType, data, err := s.App.SharedImage(r.Context(), r.PathValue("token"), line)
+	if err != nil {
+		return err
+	}
+	writeImage(w, contentType, data, "private, max-age=3600")
+	return nil
 }
 
 func (s *Server) purchases(w http.ResponseWriter, r *http.Request) error {
@@ -454,12 +517,16 @@ func (s *Server) image(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	// The picture behind an ID never changes. Only this browser may keep it.
+	writeImage(w, contentType, data, "private, max-age=31536000, immutable")
+	return nil
+}
+
+func writeImage(w http.ResponseWriter, contentType string, data []byte, cache string) {
 	h := w.Header()
 	h.Set("Content-Type", contentType)
 	h.Set("Content-Length", strconv.Itoa(len(data)))
-	// The picture behind an ID never changes. Only this browser may keep it.
-	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	h.Set("Cache-Control", cache)
 	h.Set("Content-Security-Policy", "default-src 'none'; sandbox")
 	_, _ = w.Write(data)
-	return nil
 }

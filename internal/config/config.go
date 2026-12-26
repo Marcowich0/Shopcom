@@ -21,6 +21,9 @@ type Config struct {
 	// AccessTeam and AccessAudience are empty if Cloudflare Access is switched off.
 	AccessTeam     string
 	AccessAudience string
+	// ClientIPHeader is the header in which the proxy in front of Shopcom puts the
+	// visitor's address, or empty if there is none. With Access it is Cloudflare's.
+	ClientIPHeader string
 	// InitialPassword is used if the database has no password yet.
 	InitialPassword string
 	// PlainHTTP means the browser reaches the server without https.
@@ -38,6 +41,8 @@ const (
 )
 
 var teamDomain = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$`)
+
+var headerName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
 var atGitHub = regexp.MustCompile(`(?i)(^|\.)(github\.com|github\.io|githubusercontent\.com)$`)
 
@@ -97,6 +102,7 @@ func Load(getenv func(string) string) (Config, error) {
 		UCPProfileURL:   get("SHOPCOM_UCP_PROFILE_URL"),
 		AccessTeam:      strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(get("SHOPCOM_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
 		AccessAudience:  get("SHOPCOM_ACCESS_AUD"),
+		ClientIPHeader:  get("SHOPCOM_CLIENT_IP_HEADER"),
 	}
 	port, err := readPort(get)
 	if err != nil {
@@ -114,9 +120,16 @@ func Load(getenv func(string) string) (Config, error) {
 		wrong("SHOPCOM_ACCESS_DISABLED=true contradicts SHOPCOM_ACCESS_TEAM_DOMAIN and SHOPCOM_ACCESS_AUD: set one or the other")
 	case disabled:
 	case c.AccessTeam == "" || c.AccessAudience == "":
-		wrong("SHOPCOM_ACCESS_TEAM_DOMAIN and SHOPCOM_ACCESS_AUD are needed to check that requests come through Cloudflare Access. For local use, set SHOPCOM_ACCESS_DISABLED=true instead")
+		wrong("SHOPCOM_ACCESS_TEAM_DOMAIN and SHOPCOM_ACCESS_AUD are needed to check that requests come through Cloudflare Access. To run without it, set SHOPCOM_ACCESS_DISABLED=true instead")
 	case !teamDomain.MatchString(c.AccessTeam):
 		wrong("SHOPCOM_ACCESS_TEAM_DOMAIN must look like example.cloudflareaccess.com, not %q", c.AccessTeam)
+	}
+	switch {
+	case c.ClientIPHeader == "":
+	case !headerName.MatchString(c.ClientIPHeader):
+		wrong("SHOPCOM_CLIENT_IP_HEADER must be the name of a header, such as X-Real-IP, not %q", c.ClientIPHeader)
+	case !disabled:
+		wrong("SHOPCOM_CLIENT_IP_HEADER is only for running without Cloudflare Access, which has a header of its own")
 	}
 	if c.PlainHTTP && !disabled {
 		wrong("SHOPCOM_PLAIN_HTTP=true is for local use and needs SHOPCOM_ACCESS_DISABLED=true")

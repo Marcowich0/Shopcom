@@ -17,7 +17,7 @@ How the code is put together, and the decisions made where the spec left room.
 | `internal/plan` | The buying plan: exact minimum total. Pure functions. |
 | `internal/store` | SQLite: schema, migrations, queries. |
 | `internal/auth` | Password hash, sessions, attempt limits, Cloudflare Access proof. |
-| `internal/app` | Use cases: add, match, refresh, plan, purchase, undo. Background jobs. |
+| `internal/app` | Use cases: add, match, refresh, plan, purchase, undo, share. Background jobs. |
 | `internal/api` | HTTP JSON API and the embedded web app. |
 | `web` | React and TypeScript app, embedded with `-tags webdist`. |
 | `e2e` | Playwright tests against the real binary with fake shops. |
@@ -91,8 +91,24 @@ How the code is put together, and the decisions made where the spec left room.
   it the shop is not searched. The address is sent to the shop, so GitHub is refused.
 - **What was bought is what was shown.** A purchase carries the prices, quantities and
   shipping on the screen, and is refused if the plan has changed since.
+- **A shared order is a copy**, made from what is on the screen and refused if the plan has
+  changed since, like a purchase. It knows nothing of the item it came from, so buying,
+  changing or deleting that does not touch it. Sharing the same order again gives the same
+  link, with 30 new days.
+- **Nothing in a shared order is made for one shop.** The person who buys gets product links
+  and quantities. Links that fill a basket exist at few shops, and each is different.
+- **The link is the key to a shared order:** 130 random bits, never written to the log. The
+  answer has fields of its own (`SharedOrder`), so nothing about the list gets into it by
+  accident, and its pictures are asked for by their place in the order, so that they do not
+  lead to others. Expired, stopped and made-up links all give the same answer.
+- **The page of a shared order** is part of the web app, but starts without the session, the
+  service worker and the data kept on the device.
 - **First password** comes from `SHOPCOM_INITIAL_PASSWORD`, used only while the
   database has none. After that it is changed in Settings.
-- **Cloudflare Access** is required by default: the server refuses to start without
-  `SHOPCOM_ACCESS_TEAM_DOMAIN` and `SHOPCOM_ACCESS_AUD`, unless
-  `SHOPCOM_ACCESS_DISABLED=true` is set for local use.
+- **Cloudflare Access** is on unless it is switched off on purpose: the server refuses to
+  start without `SHOPCOM_ACCESS_TEAM_DOMAIN` and `SHOPCOM_ACCESS_AUD`, unless
+  `SHOPCOM_ACCESS_DISABLED=true` is set.
+- **Who is guessing passwords** is known by the visitor's address. Behind a proxy that is in
+  a header, which anyone can write, so it is only believed next to a proof from Access, or
+  if `SHOPCOM_CLIENT_IP_HEADER` names it. Without that, everyone counts as one visitor, and
+  a stranger who guesses makes Marc wait too, for up to an hour.

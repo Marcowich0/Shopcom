@@ -228,6 +228,107 @@
   color: var(--ink-2);
 }
 
+.order-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+}
+
+/* Shared orders: the dialog, the list below the plan, and the page of the one who buys */
+
+.share-dialog {
+  display: grid;
+  gap: var(--s4);
+}
+
+.share-dialog .form-actions {
+  margin-top: 0;
+}
+
+.shares {
+  margin-top: var(--s10);
+}
+
+.shares h2 {
+  margin-bottom: var(--s2);
+}
+
+.shares li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2) var(--s4);
+  padding: var(--s3) var(--s4);
+}
+
+.shares li + li {
+  border-top: 1px solid var(--line);
+}
+
+.shares-text {
+  flex: 1 1 12rem;
+  min-width: 0;
+}
+
+.shares-name {
+  font-weight: var(--medium);
+}
+
+.shares-facts {
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
+.shared-order {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--s5);
+  width: min(100%, 48rem);
+  margin-inline: auto;
+  padding: calc(var(--s8) + env(safe-area-inset-top)) var(--gutter) calc(var(--s10) + env(safe-area-inset-bottom));
+}
+
+.shared-order-intro {
+  margin-top: var(--s2);
+  color: var(--ink-2);
+}
+
+.shared-order-name {
+  font-weight: var(--medium);
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.shared-order-open {
+  grid-area: link;
+  justify-self: start;
+  margin-top: var(--s2);
+}
+
+.shared-order-open.button {
+  border-color: var(--line-strong);
+  background: var(--sheet);
+}
+
+.shared-order-total {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+
+.shared-order-total h2 {
+  font-size: var(--text-xl);
+}
+
+.shared-order-quantity {
+  font-weight: var(--bold);
+  color: var(--ink);
+}
+
+.shared-order-foot {
+  font-size: var(--text-s);
+  color: var(--ink-2);
+}
+
 /* Beside the orders */
 
 .side-block h3,
@@ -325,7 +426,8 @@
 }
 
 @media (min-width: 64rem) {
-  .left-out {
+  .left-out,
+  .shares {
     margin-right: calc(21rem + var(--s8));
   }
 
@@ -354,7 +456,8 @@
   .order-line,
   .order-sums,
   .order-foot,
-  .left-out li {
+  .left-out li,
+  .shares li {
     padding-inline: var(--s5);
   }
 }

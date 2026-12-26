@@ -116,6 +116,19 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/plan')
     await expect(page.getByRole('region', { name: 'Company', exact: true })).toBeVisible()
     await look('the plan')
+    await page.getByRole('button', { name: 'Share', exact: true }).first().click()
+    await expect(dialog).toBeVisible()
+    await look('the link to a shared order')
+    const link = await dialog.getByLabel('Link', { exact: true }).inputValue()
+    await close()
+    await expect(page.getByRole('heading', { name: /shared orders/i })).toBeVisible()
+    await look('the plan with a shared order')
+    await page.goto(link)
+    await expect(page.getByRole('listitem').first()).toBeVisible()
+    await look('a shared order')
+    await page.goto('/o/no-such-order')
+    await expect(screen(page, /link/i)).toBeVisible()
+    await look('a shared order that is gone')
     await page.goto('/projects')
     await expect(row(page, /Home server/)).toBeVisible()
     await look('the projects')
@@ -193,7 +206,11 @@ for (const { name, width, text } of [
     await api.change(id, { projectId, buyer: 'company' })
     await page.setViewportSize({ width, height: 700 })
     const main = page.getByRole('main')
+    await page.goto('/plan')
+    await page.getByRole('button', { name: 'Share', exact: true }).first().click()
+    const link = await page.getByRole('dialog').getByLabel('Link', { exact: true }).inputValue()
     for (const [path, loaded] of [
+      [new URL(link).pathname, page.getByRole('listitem').first()],
       ['/', row(page, /SanDisk/)],
       ['/plan', page.getByRole('article').first()],
       [`/items/${id}`, page.locator('#prices').getByRole('listitem').first()],

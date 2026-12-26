@@ -50,6 +50,21 @@ type Order struct {
 // OrderLine is an item and the offer it was bought at.
 type OrderLine struct{ ItemID, OfferID, Quantity, UnitDKK int64 }
 
+// check finds what is wrong with an order whatever is on the list.
+func (o Order) check() error {
+	if len(o.Lines) == 0 {
+		return invalid("The order is empty.")
+	}
+	seen := map[int64]bool{}
+	for _, l := range o.Lines {
+		if seen[l.ItemID] {
+			return invalid("An item is in the order twice.")
+		}
+		seen[l.ItemID] = true
+	}
+	return nil
+}
+
 // errOtherPlan means that the plan is no longer the one that Marc saw.
 var errOtherPlan = &Error{CodeConflict, "The plan has changed. Look at it again before you confirm."}
 
@@ -89,19 +104,12 @@ func (a *App) Purchases(ctx context.Context) ([]Purchase, error) {
 // or the shipping is no longer what the order says, nothing changes and the error has
 // CodeConflict. Repeating it, as a double click does, returns the same purchase.
 func (a *App) Buy(ctx context.Context, order Order) (Purchase, error) {
-	if len(order.Lines) == 0 {
-		return Purchase{}, invalid("The order is empty.")
-	}
-	seen := map[int64]bool{}
-	for _, l := range order.Lines {
-		if seen[l.ItemID] {
-			return Purchase{}, invalid("An item is in the order twice.")
-		}
-		seen[l.ItemID] = true
+	if err := order.check(); err != nil {
+		return Purchase{}, err
 	}
 	var out Purchase
 	err := a.Store.Update(ctx, func(tx *store.Tx) error {
-		p, err := a.purchase(tx, order)
+		p, _, err := a.purchase(tx, order)
 		if errors.Is(err, store.ErrNotFound) {
 			var repeated bool
 			if p, repeated, err = earlier(tx, order); err == nil && !repeated {
@@ -165,35 +173,45 @@ func (a *App) ChangePurchase(ctx context.Context, id int64, c PurchaseChange) (P
 	return out, missing("The purchase", err)
 }
 
+// estimates says which amounts of an order are not certain.
+type estimates struct {
+	lines    []bool
+	shipping bool
+}
+
 // purchase makes the record of an order, and checks it against what the plan is now. It
 // returns store.ErrNotFound if an item or offer is not on the list.
-func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, error) {
+func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, estimates, error) {
+	var unsure estimates
 	s, err := tx.Shop(order.ShopID)
 	if err != nil {
-		return store.Purchase{}, missing("The shop", err)
+		return store.Purchase{}, unsure, missing("The shop", err)
 	}
 	l, err := a.load(tx)
 	if err != nil {
-		return store.Purchase{}, err
+		return store.Purchase{}, unsure, err
 	}
 	p := store.Purchase{ShopID: s.ID, ShopName: s.Name, At: l.now}
+	unsurePage := false
 	in := plan.Input{Rules: a.rules(l.of(order.Buyer), []store.Shop{s})}
 	for _, ln := range order.Lines {
 		i, err := tx.ActiveItem(ln.ItemID)
 		if err != nil {
-			return p, err
+			return p, unsure, err
 		}
 		o, err := tx.ActiveOffer(ln.OfferID)
 		if err != nil {
-			return p, err
+			return p, unsure, err
 		}
 		if o.ItemID != i.ID || o.ShopID != s.ID || i.Group != order.Group || i.Buyer != order.Buyer || o.State != store.Accepted || i.NeedsChoice {
-			return p, errOtherPlan
+			return p, unsure, errOtherPlan
 		}
 		po := l.planOffer(o)
 		if po.UnitPrice == nil || *po.UnitPrice != ln.UnitDKK || i.Quantity != ln.Quantity {
-			return p, errOtherPlan
+			return p, unsure, errOtherPlan
 		}
+		unsure.lines = append(unsure.lines, po.PriceEstimate)
+		unsurePage = unsurePage || unsureShipping(o)
 		po.Stock = shop.StockUnknown // it was bought, whatever the page said
 		in.Items = append(in.Items, plan.Item{ID: id(i.ID), Quantity: i.Quantity, Priority: plan.Now, Group: i.Group, Offers: []plan.Offer{po}})
 		p.Lines = append(p.Lines, store.PurchaseLine{
@@ -203,13 +221,16 @@ func (a *App) purchase(tx *store.Tx, order Order) (store.Purchase, error) {
 	// With one shop to choose from, the plan is that order, with its shipping.
 	res, err := plan.Compute(context.Background(), in)
 	if err != nil {
-		return p, planError(err)
+		return p, unsure, planError(err)
 	}
 	p.Shipping = res.Compare.ShippingTotal + res.BambuLab.ShippingTotal + res.AliExpress.ShippingTotal
-	if p.Shipping != order.ShippingDKK {
-		return p, errOtherPlan
+	for _, o := range slices.Concat(res.Compare.Orders, res.BambuLab.Orders, res.AliExpress.Orders) {
+		unsure.shipping = unsure.shipping || o.ShippingEstimate || o.ShippingSource == plan.ShippingFromPage && unsurePage
 	}
-	return p, nil
+	if p.Shipping != order.ShippingDKK {
+		return p, unsure, errOtherPlan
+	}
+	return p, unsure, nil
 }
 
 // earlier returns the purchase that is exactly this order.

@@ -4,7 +4,8 @@ A private web app that remembers what you need to buy. Paste a product link, or 
 from your phone. Shopcom reads the product, finds exactly the same one at other Danish
 shops, and works out which shops to order from for the lowest total, shipping included.
 You then buy at the shops yourself. What you buy for yourself and for your company is kept in
-separate orders, and projects show what each thing you are working on costs.
+separate orders, and projects show what each thing you are working on costs. If someone else
+does the buying, share an order: they get a link to a page with everything that is in it.
 
 It is made for one person, runs at home in one container, and uses no paid services.
 [docs/spec.md](docs/spec.md) says what it does and why.
@@ -27,11 +28,17 @@ Then open <http://localhost:8080>. To build the image yourself, run
 
 ## Run it for real
 
-Shopcom is meant to be reached from the internet **only through
-[Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/)**,
-which turns strangers away before they reach your server. Shopcom also checks the proof that
-Cloudflare adds to every request, and does not start without the settings for it. Its own
-password comes on top.
+There are two ways to reach it from the internet. Both need https.
+
+- **With its own login only.** Orders that you share then open for anyone who has the link.
+  Everything else needs the password, so choose a long one that you use nowhere else. Set
+  `SHOPCOM_ACCESS_DISABLED=true`, and `SHOPCOM_CLIENT_IP_HEADER` as described below.
+- **Behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/)**,
+  which turns strangers away before they reach your server. Shopcom also checks the proof
+  that Cloudflare adds to every request. Shared orders then only open for people whom Access
+  lets in.
+
+It does not start until you have chosen one. This is the second:
 
 ```yaml
 services:
@@ -62,10 +69,11 @@ They come from environment variables. Everything else is set in the app.
 
 | Variable | Default | |
 | --- | --- | --- |
-| `SHOPCOM_ACCESS_TEAM_DOMAIN` | | Required. Your team's domain, such as `example.cloudflareaccess.com` |
-| `SHOPCOM_ACCESS_AUD` | | Required. The Application Audience (AUD) tag of the Access application |
+| `SHOPCOM_ACCESS_TEAM_DOMAIN` | | Required with Access. Your team's domain, such as `example.cloudflareaccess.com` |
+| `SHOPCOM_ACCESS_AUD` | | Required with Access. The Application Audience (AUD) tag of the Access application |
 | `SHOPCOM_INITIAL_PASSWORD` | | The first password, of at least 12 characters. Required until there is one, and ignored after that. Change it in Settings, then remove this variable |
-| `SHOPCOM_ACCESS_DISABLED` | `false` | `true` runs without Cloudflare Access. For local use only |
+| `SHOPCOM_ACCESS_DISABLED` | `false` | `true` runs without Cloudflare Access |
+| `SHOPCOM_CLIENT_IP_HEADER` | | Without Access: the header in which your proxy puts the visitor's address, such as `Cf-Connecting-Ip` behind Cloudflare. Without it, someone who guesses passwords makes you wait too. The proxy must overwrite what visitors send in it, and Shopcom must not be reachable around the proxy |
 | `SHOPCOM_PLAIN_HTTP` | `false` | `true` allows signing in without https. For local use only, and needs the one above |
 | `SHOPCOM_UCP_PROFILE_URL` | | Turns on AV-Cables, see below |
 | `SHOPCOM_DATA` | `/data` | The folder for the database |

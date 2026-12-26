@@ -22,6 +22,8 @@ import (
 const (
 	// AccessHeader carries Cloudflare's proof that a visitor has signed in there.
 	AccessHeader = "Cf-Access-Jwt-Assertion"
+	// AddressHeader carries the visitor's address. It can be believed next to a valid proof.
+	AddressHeader = "Cf-Connecting-Ip"
 
 	maxProof = 16 << 10
 	leeway   = time.Minute // for clocks that differ

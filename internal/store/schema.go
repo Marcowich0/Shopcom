@@ -204,4 +204,30 @@ CREATE TABLE projects (
 ALTER TABLE items ADD COLUMN project_id INTEGER REFERENCES projects (id) ON DELETE SET NULL;
 ALTER TABLE items ADD COLUMN buyer TEXT NOT NULL DEFAULT 'personal' CHECK (buyer IN ('personal', 'company'));
 CREATE INDEX items_by_project ON items (project_id);
+`, `
+-- An order that anyone with the token can see until it expires. It is a copy, so it shows
+-- what was shared and nothing that is changed later.
+CREATE TABLE shares (
+	id                INTEGER PRIMARY KEY AUTOINCREMENT,
+	token             TEXT NOT NULL UNIQUE,
+	shop_name         TEXT NOT NULL,
+	shipping          INTEGER NOT NULL,
+	shipping_estimate INTEGER NOT NULL,
+	created_at        INTEGER NOT NULL,
+	expires_at        INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE share_lines (
+	share_id   INTEGER NOT NULL REFERENCES shares (id) ON DELETE CASCADE,
+	pos        INTEGER NOT NULL,
+	name       TEXT NOT NULL,
+	variant    TEXT NOT NULL,
+	image_id   INTEGER REFERENCES images (id) ON DELETE SET NULL,
+	url        TEXT NOT NULL,
+	quantity   INTEGER NOT NULL,
+	unit_price INTEGER NOT NULL,
+	estimate   INTEGER NOT NULL,
+	PRIMARY KEY (share_id, pos)
+) STRICT, WITHOUT ROWID;
+CREATE INDEX share_lines_by_image ON share_lines (image_id);
 `}

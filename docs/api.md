@@ -1,7 +1,8 @@
 # HTTP API
 
 JSON over HTTP, used only by the web app. All paths start with `/api`. Everything
-except `GET /api/health`, `GET /api/session` and `POST /api/session` needs a login.
+except `GET /api/health`, `GET /api/session`, `POST /api/session` and what is under
+`/api/shared/` needs a login.
 
 - Amounts in DKK are integers in øre, in fields ending in `Dkk`. An original price is
   `{ "minor": 1999, "currency": "EUR" }`. Times are RFC 3339 in UTC.
@@ -104,6 +105,11 @@ type Item = ItemSummary & {
 | `GET /purchases` | | `{ purchases: Purchase[] }`, newest first |
 | `PATCH /purchases/{id}` | `{ buyer?, lines?: [{ itemId, projectId }] }` | `{ purchase: Purchase }`. Corrects who bought it and what for. `projectId: null` is no project |
 | `DELETE /purchases/{id}` | | 204. Undo: the items go back on the list |
+| `POST /shares` | as `POST /purchases` | 201 `{ share: Share }`. The same order again returns the same link, which then lasts longer. 409 if the plan has changed |
+| `GET /shares` | | `{ shares: Share[] }`, the links that work now, newest first |
+| `DELETE /shares/{id}` | | 204. The link stops working |
+| `GET /shared/{token}` | | `SharedOrder`, without a login. 404 if the link has expired, was stopped or never existed |
+| `GET /shared/{token}/images/{line}` | | The picture of a line, counted from 0, without a login. Answers as `GET /images/{id}` does |
 | `GET /projects` | | `Projects` |
 | `POST /projects` | `{ name }` | 201 `ProjectRef`, or 200 with the one that has the name already, whatever its capital letters |
 | `PATCH /projects/{id}` | `{ name }` | `ProjectRef`. 409 if another project has the name |
@@ -139,7 +145,7 @@ any new item: Buy now, quantity 1, personal, no project and no notes. No shop is
 - `shippingDkk: null` drops the amount Marc typed.
 - `stock` counts until the shop's page says something else.
 
-`imageUrl` in answers is always `/api/images/{id}` or `null`. The picture is downloaded
+`imageUrl` in answers is always `/api/images/{id}` or `null`, except in a `SharedOrder`. The picture is downloaded
 the first time it is asked for, which can take some seconds. One that cannot be
 downloaded gives 404, and `imageUrl` is `null` from then on. A picture never changes, so
 it can be kept forever.
@@ -179,6 +185,20 @@ type Purchase = {
   id: number; shopId: string; shopName: string; buyer: Buyer; at: string
   lines: { itemId: number; project: ProjectRef | null; name: string; imageUrl: string | null; url: string | null; quantity: number; unitDkk: number; totalDkk: number }[]
   itemsDkk: number; shippingDkk: number; totalDkk: number; canUndo: boolean
+}
+
+// path is the page behind the link, such as "/o/<token>".
+type Share = {
+  id: number; path: string; shopName: string; lineCount: number; totalDkk: number
+  createdAt: string; expiresAt: string
+}
+// Public to anyone with the link. A new field here is a decision to publish it.
+type SharedOrder = {
+  shopName: string
+  lines: { name: string; variant: string | null; imageUrl: string | null; url: string | null
+           quantity: number; unitDkk: number; totalDkk: number; estimate: boolean }[]
+  itemsDkk: number; shippingDkk: number; shippingEstimate: boolean; totalDkk: number
+  sharedAt: string; expiresAt: string
 }
 
 // All without shipping, which is only known for a whole order. `planned` is what is on the

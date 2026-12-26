@@ -4,6 +4,7 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"strings"
 	"sync"
 	"time"
 )
@@ -103,18 +104,18 @@ func (a *attempts) makeRoom(now time.Time) {
 	}
 }
 
-// Client names who sent r, for the limit on attempts. Behind Cloudflare every
-// connection comes from the tunnel, and the visitor's address is in a header. Anyone
-// can write that header, so it is only believed if proven says that this request
-// carried a valid proof from Cloudflare Access.
-func Client(r *http.Request, proven bool) string {
+// Client names who sent r, for the limit on attempts. Behind a proxy every connection
+// comes from the proxy, and the visitor's address is in a header. Anyone can write a
+// header, so header must be empty unless something in front of Shopcom is known to set
+// it. When a header holds a list, the last address is the one that the proxy itself saw.
+func Client(r *http.Request, header string) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
-	if proven {
-		if h := r.Header.Get("Cf-Connecting-Ip"); h != "" {
-			host = h
+	if header != "" {
+		if h := r.Header.Get(header); h != "" {
+			host = strings.TrimSpace(h[strings.LastIndexByte(h, ',')+1:])
 		}
 	}
 	ip, err := netip.ParseAddr(host)
