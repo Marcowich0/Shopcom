@@ -15,6 +15,7 @@ Work on version 1, on branch `v1`. Updated by the orchestrating agent.
 | 8 | Deployment stack (pull request in a private repository) | yes | yes, findings fixed |
 | 9 | Published image tested with the four links | yes | all four as expected |
 | 10 | Projects, and separate orders for Personal and Company | yes | checked with tests |
+| 11 | Sharing an order through a link, and running without Cloudflare Access | yes | checked with tests |
 
 ## Decisions and findings
 

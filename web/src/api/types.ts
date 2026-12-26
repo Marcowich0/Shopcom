@@ -233,6 +233,40 @@ export type Settings = {
 }
 
 export type ItemsResponse = { items: ItemSummary[]; refresh: Refresh }
+/** An order that Marc has shared, as he sees it. `path` is the page behind the link. */
+export type Share = {
+  id: number
+  path: string
+  shopName: string
+  lineCount: number
+  totalDkk: number
+  createdAt: string
+  expiresAt: string
+}
+export type SharesResponse = { shares: Share[] }
+
+/** What the person who got the link sees. */
+export type SharedOrder = {
+  shopName: string
+  lines: SharedLine[]
+  itemsDkk: number
+  shippingDkk: number
+  shippingEstimate: boolean
+  totalDkk: number
+  sharedAt: string
+  expiresAt: string
+}
+export type SharedLine = {
+  name: string
+  variant: string | null
+  imageUrl: string | null
+  url: string | null
+  quantity: number
+  unitDkk: number
+  totalDkk: number
+  estimate: boolean
+}
+
 export type PurchasesResponse = { purchases: Purchase[] }
 
 export type ErrorCode =

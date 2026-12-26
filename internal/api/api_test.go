@@ -7,9 +7,11 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -178,7 +180,8 @@ var placeholder = regexp.MustCompile(`\{\w+\}`)
 func TestEveryRouteIsProtected(t *testing.T) {
 	s := newSite(t, noShops(t), true)
 	cookie := s.signIn()
-	bare, open := map[string]bool{"GET /health": true}, map[string]bool{"GET /health": true, "GET /session": true, "POST /session": true}
+	bare, open := map[string]bool{"GET /health": true}, map[string]bool{"GET /health": true, "GET /session": true, "POST /session": true,
+		"GET /shared/{token}": true, "GET /shared/{token}/images/{line}": true}
 	stranger := accesstest.New(t)
 	now := time.Now()
 	claims := func(key string, v any) map[string]any {
@@ -316,6 +319,35 @@ func TestSessions(t *testing.T) {
 	}
 }
 
+// TestStrangersDoNotLockOthersOut is about running behind a proxy without Access.
+func TestStrangersDoNotLockOthersOut(t *testing.T) {
+	s := newSite(t, noShops(t), false)
+	from := func(address, password string) int {
+		r := s.request("POST", "/api/session", map[string]string{"password": password})
+		r.Header.Set("X-Real-Ip", address)
+		return s.do(r).Code
+	}
+	guess := func() {
+		for range 10 {
+			from("198.51.100.7", "a wrong password")
+		}
+	}
+	s.srv.ClientIPHeader = "X-Real-Ip"
+	guess()
+	if c := from("198.51.100.7", password); c != 429 {
+		t.Errorf("the stranger: %d", c)
+	}
+	if c := from("203.0.113.9", password); c != 200 {
+		t.Errorf("Marc: %d", c)
+	}
+	// Without the setting, the header proves nothing.
+	s.srv.ClientIPHeader = ""
+	guess()
+	if c := from("203.0.113.10", password); c != 429 {
+		t.Errorf("a header that nobody vouches for was believed: %d", c)
+	}
+}
+
 // TestLinksToTheHomeNetwork uses the real client with its real network guard.
 func TestLinksToTheHomeNetwork(t *testing.T) {
 	inside := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { t.Error("a request got through") }))
@@ -406,6 +438,36 @@ func TestWholeStory(t *testing.T) {
 		return map[string]any{"shopId": order["shopId"], "buyer": "company", "group": "compare", "shippingDkk": 3900, "lines": []any{line}}
 	}
 	must(409, "POST", "/api/purchases", buy(14000)) // not the price on the list
+	must(409, "POST", "/api/shares", buy(14000))
+	shared := must(201, "POST", "/api/shares", buy(15000))["share"].(map[string]any)
+	if list := must(200, "GET", "/api/shares", nil)["shares"].([]any); len(list) != 1 || shared["totalDkk"] != 48900.0 {
+		t.Errorf("shares: %v, %v", shared, list)
+	}
+	token := strings.TrimPrefix(shared["path"].(string), "/o/")
+	// A stranger has the link, but no session.
+	w := s.do(s.request("GET", "/api/shared/"+token, nil))
+	var seen map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &seen); err != nil || w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("a shared order: %d %s", w.Code, w.Body)
+	}
+	// Whoever adds a field here makes it public.
+	if got := slices.Sorted(maps.Keys(seen)); !slices.Equal(got, []string{"expiresAt", "itemsDkk", "lines", "sharedAt", "shippingDkk", "shippingEstimate", "shopName", "totalDkk"}) {
+		t.Errorf("a shared order shows %v", got)
+	}
+	if got := slices.Sorted(maps.Keys(seen["lines"].([]any)[0].(map[string]any))); !slices.Equal(got, []string{"estimate", "imageUrl", "name", "quantity", "totalDkk", "unitDkk", "url", "variant"}) {
+		t.Errorf("a shared line shows %v", got)
+	}
+	for _, path := range []string{"/api/shared/" + token + "/images/0", "/api/shared/" + token + "/images/x", "/api/shared/" + strings.ToLower(token)} {
+		if w := s.do(s.request("GET", path, nil)); w.Code != 404 {
+			t.Errorf("%s: %d", path, w.Code)
+		}
+	}
+	s.do(s.request("GET", "/o/"+token, nil))
+	if strings.Contains(s.log.String(), token) {
+		t.Error("the log has the token of a shared order in it")
+	}
+	must(204, "DELETE", "/api/shares/1", nil)
+	must(404, "GET", "/api/shared/"+token, nil)
 	bought := must(201, "POST", "/api/purchases", buy(15000))
 	if bought["purchase"].(map[string]any)["totalDkk"] != 48900.0 {
 		t.Errorf("bought: %v", bought)

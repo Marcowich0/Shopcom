@@ -21,6 +21,8 @@ import type {
   PurchasesResponse,
   Refresh,
   Settings,
+  Share,
+  SharesResponse,
   Shop,
 } from './types.ts'
 
@@ -176,11 +178,34 @@ export async function refreshAll(): Promise<void> {
   store.update<ItemsResponse>('/items', (data) => ({ ...data, refresh }))
 }
 
+/** One shop's order as it is on screen, so that the server can refuse one that has changed. */
+const orderBody = ({ group, buyer }: PlanGroup, { shopId, shippingDkk, lines }: PlanOrder) => ({
+  shopId,
+  buyer,
+  group,
+  shippingDkk,
+  lines: lines.map(({ itemId, offerId, quantity, unitDkk }) => ({ itemId, offerId, quantity, unitDkk })),
+})
+
+/** Makes a link to an order for someone else, or finds the one it has already. Changes nothing on the list. */
+export async function shareOrder(group: PlanGroup, order: PlanOrder): Promise<Share> {
+  const { share } = await send<{ share: Share }>('POST', '/shares', orderBody(group, order))
+  store.invalidate('/shares')
+  return share
+}
+
+export async function stopSharing(id: number): Promise<void> {
+  await send<void>('DELETE', `/shares/${id}`)
+  store.update<SharesResponse>('/shares', (data) => ({ shares: data.shares.filter((other) => other.id !== id) }))
+  store.invalidate('/shares')
+}
+
 /**
  * Moves one shop's lines to the history. The server gets what was on screen, and refuses
  * with a `conflict` when that is no longer the plan.
  */
-export async function purchase({ group, buyer }: PlanGroup, order: PlanOrder): Promise<Purchase> {
+export async function purchase(from: PlanGroup, order: PlanOrder): Promise<Purchase> {
+  const { group, buyer } = from
   const { shopId } = order
   const bought = new Set(order.lines.map((line) => line.itemId))
   // Until the server has worked out the plan without these items, the rest of it stands.
@@ -210,14 +235,7 @@ export async function purchase({ group, buyer }: PlanGroup, order: PlanOrder): P
       { key: '/plan', apply: planLeft },
       { key: '/items', apply: itemsLeft },
     ],
-    send: () =>
-      send<{ purchase: Purchase }>('POST', '/purchases', {
-        shopId,
-        buyer,
-        group,
-        shippingDkk: order.shippingDkk,
-        lines: order.lines.map(({ itemId, offerId, quantity, unitDkk }) => ({ itemId, offerId, quantity, unitDkk })),
-      }),
+    send: () => send<{ purchase: Purchase }>('POST', '/purchases', orderBody(from, order)),
     done: (result) => {
       store.update('/items', itemsLeft)
       store.update('/plan', planLeft)

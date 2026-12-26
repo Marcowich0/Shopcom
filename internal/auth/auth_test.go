@@ -285,24 +285,26 @@ func TestClientsAreBounded(t *testing.T) {
 
 func TestClient(t *testing.T) {
 	for _, c := range []struct {
-		remote, header string
-		proven         bool
-		want           string
+		remote, value string
+		header        string
+		want          string
 	}{
-		{"192.0.2.1:1234", "", true, "192.0.2.1"},
-		{"192.0.2.1:1234", "198.51.100.7", true, "198.51.100.7"},
-		{"192.0.2.1:1234", "198.51.100.7", false, "192.0.2.1"},
-		{"[2001:db8:1:2:3::4]:1", "", false, "2001:db8:1:2::/64"},
-		{"[::ffff:192.0.2.1]:1", "", false, "192.0.2.1"},
-		{"192.0.2.1:1234", "nonsense", true, "unknown"},
+		{"192.0.2.1:1234", "", AddressHeader, "192.0.2.1"},
+		{"192.0.2.1:1234", "198.51.100.7", AddressHeader, "198.51.100.7"},
+		{"192.0.2.1:1234", "198.51.100.7", "", "192.0.2.1"},
+		{"192.0.2.1:1234", "198.51.100.7", "X-Real-Ip", "192.0.2.1"},
+		{"192.0.2.1:1234", "1.2.3.4, 198.51.100.7", AddressHeader, "198.51.100.7"}, // the first was sent by the visitor
+		{"[2001:db8:1:2:3::4]:1", "", "", "2001:db8:1:2::/64"},
+		{"[::ffff:192.0.2.1]:1", "", "", "192.0.2.1"},
+		{"192.0.2.1:1234", "nonsense", AddressHeader, "unknown"},
 	} {
 		r := httptest.NewRequest("GET", "/", nil)
 		r.RemoteAddr = c.remote
 		r.Header.Set("X-Forwarded-For", "203.0.113.9") // never used
-		if c.header != "" {
-			r.Header.Set("Cf-Connecting-Ip", c.header)
+		if c.value != "" {
+			r.Header.Set(AddressHeader, c.value)
 		}
-		if got := Client(r, c.proven); got != c.want {
+		if got := Client(r, c.header); got != c.want {
 			t.Errorf("%+v: got %s", c, got)
 		}
 	}

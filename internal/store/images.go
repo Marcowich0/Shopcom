@@ -60,5 +60,6 @@ func (t *Tx) DeleteUnusedImages() error {
 	return t.exec(`DELETE FROM images WHERE NOT EXISTS (SELECT 1 FROM items WHERE image_id = images.id)
 		AND NOT EXISTS (SELECT 1 FROM offers WHERE image_id = images.id)
 		AND NOT EXISTS (SELECT 1 FROM variants WHERE image_id = images.id)
-		AND NOT EXISTS (SELECT 1 FROM purchase_lines WHERE image_id = images.id)`)
+		AND NOT EXISTS (SELECT 1 FROM purchase_lines WHERE image_id = images.id)
+		AND NOT EXISTS (SELECT 1 FROM share_lines WHERE image_id = images.id)`)
 }

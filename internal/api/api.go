@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"runtime/debug"
 	"time"
 
@@ -25,6 +26,8 @@ type Options struct {
 	Auth *auth.Auth
 	// Access checks for proof from Cloudflare. Nil switches that off.
 	Access *auth.Access
+	// ClientIPHeader is where a proxy puts the visitor's address, if Access is off.
+	ClientIPHeader string
 	// Web holds the built web app.
 	Web      fs.FS
 	Log      *slog.Logger
@@ -97,6 +100,13 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/purchases/{id}", handle: s.changePurchase},
 		{method: "DELETE", path: "/purchases/{id}", handle: s.undoPurchase},
 
+		{method: "POST", path: "/shares", handle: s.share},
+		{method: "GET", path: "/shares", handle: s.shares},
+		{method: "DELETE", path: "/shares/{id}", handle: s.stopSharing},
+		// For the person who got the link, who has no login. The token is the key.
+		{method: "GET", path: "/shared/{token}", handle: s.sharedOrder, open: true},
+		{method: "GET", path: "/shared/{token}/images/{line}", handle: s.sharedImage, open: true},
+
 		{method: "GET", path: "/projects", handle: s.projects},
 		{method: "POST", path: "/projects", handle: s.addProject},
 		{method: "PATCH", path: "/projects/{id}", handle: s.renameProject},
@@ -143,10 +153,19 @@ func (s *Server) access(next handler) http.Handler {
 }
 
 // client names the visitor for the limit on wrong passwords.
-func client(r *http.Request) string {
-	proven, _ := r.Context().Value(provenKey{}).(bool)
-	return auth.Client(r, proven)
+func (s *Server) client(r *http.Request) string {
+	if proven, _ := r.Context().Value(provenKey{}).(bool); proven {
+		return auth.Client(r, auth.AddressHeader)
+	}
+	return auth.Client(r, s.ClientIPHeader)
 }
+
+// sharedPath finds the token of a shared order in an address.
+var sharedPath = regexp.MustCompile(`^(/o/|/api/shared/)[^/]+`)
+
+// logged is the path of r as it may be written down. Whoever has the token of a shared
+// order can see it.
+func logged(r *http.Request) string { return sharedPath.ReplaceAllString(r.URL.Path, "${1}…") }
 
 // sameSite refuses requests that another website made the browser send. The custom
 // header alone stops that, since other sites may not send it; the browser's own
@@ -200,7 +219,7 @@ func (s *Server) outermost(next http.Handler) http.Handler {
 		securityHeaders(rec.Header(), r)
 		defer func() {
 			if p := recover(); p != nil {
-				s.Log.Error("request crashed", "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+				s.Log.Error("request crashed", "method", r.Method, "path", logged(r), "panic", p, "stack", string(debug.Stack()))
 				if rec.status == 0 {
 					s.writeError(rec, r, errors.New("crashed"))
 				}
@@ -210,7 +229,7 @@ func (s *Server) outermost(next http.Handler) http.Handler {
 				level = slog.LevelDebug
 			}
 			// Never the query or the body: they can hold links and passwords.
-			s.Log.Log(r.Context(), level, "request", "method", r.Method, "path", r.URL.Path, "status", rec.status,
+			s.Log.Log(r.Context(), level, "request", "method", r.Method, "path", logged(r), "status", rec.status,
 				"bytes", rec.bytes, "ms", time.Since(start).Milliseconds())
 		}()
 		next.ServeHTTP(rec, r)
@@ -227,6 +246,7 @@ func securityHeaders(h http.Header, r *http.Request) {
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("X-Frame-Options", "DENY")
 	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("X-Robots-Tag", "noindex, nofollow")
 	h.Set("Permissions-Policy", "camera=(), geolocation=(), microphone=(), payment=(), usb=()")
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	h.Set("Cross-Origin-Resource-Policy", "same-origin")

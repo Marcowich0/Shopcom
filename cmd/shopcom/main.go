@@ -88,7 +88,10 @@ func serve() error {
 		access = auth.NewAccess(cfg.AccessTeam, cfg.AccessAudience, log, nil)
 		go access.Prepare(ctx)
 	} else {
-		log.Warn("Cloudflare Access is switched off: only the password protects Shopcom")
+		log.Info("Cloudflare Access is switched off: only the password protects Shopcom")
+		if !cfg.PlainHTTP && cfg.ClientIPHeader == "" {
+			log.Warn("SHOPCOM_CLIENT_IP_HEADER is not set: behind a proxy, a stranger who guesses passwords makes everyone wait")
+		}
 	}
 
 	a := app.New(app.Options{
@@ -97,7 +100,7 @@ func serve() error {
 	if err := a.Start(ctx); err != nil {
 		return err
 	}
-	handler, err := api.New(api.Options{App: a, Auth: door, Access: access, Web: web.Files(), Log: log, Revision: builtFrom()})
+	handler, err := api.New(api.Options{App: a, Auth: door, Access: access, ClientIPHeader: cfg.ClientIPHeader, Web: web.Files(), Log: log, Revision: builtFrom()})
 	if err != nil {
 		a.Close()
 		return err
