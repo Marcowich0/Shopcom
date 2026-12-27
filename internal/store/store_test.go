@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/Marcowich0/Shopcom/internal/parcel"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 )
 
@@ -458,5 +460,61 @@ func TestImages(t *testing.T) {
 			t.Errorf("a stored picture was lost: %+v", img)
 		}
 		return err
+	})
+}
+
+func TestMailsAndParcelsKeepEveryField(t *testing.T) {
+	s := open(t, t.TempDir())
+	m := Mail{Key: "k", From: "a", Subject: "b", SentAt: day, ReceivedAt: day.Add(time.Hour), Text: "c", Links: []string{"https://a.example"}, Cut: true, State: MailWaiting,
+		Summary: "d", Error: "e", Tries: 2, RetryAt: day.Add(2 * time.Hour)}
+	p := Parcel{Shop: "a", Contents: "b", OrderNumber: "c", Carrier: "d", TrackingNumber: "e", TrackingURL: "f", Status: parcel.Ready, StatusAt: day,
+		ExpectedFrom: "g", ExpectedTo: "h", PickupPlace: "i", PickupCode: "j", PickupBy: "k", CreatedAt: day.Add(time.Hour)}
+	e := ParcelEvent{At: day, Status: parcel.Shipped, Text: "a", Place: "b"}
+	update(t, s, func(tx *Tx) error {
+		if known, err := tx.AddMail(m); known || err != nil {
+			t.Error(known, err)
+		}
+		if known, err := tx.AddMail(m); !known || err != nil {
+			t.Error(known, err)
+		}
+		all, err := tx.Mails()
+		if err != nil || len(all) != 1 {
+			return errors.Join(err, errors.New("one mail"))
+		}
+		m.ID = all[0].ID
+		if !reflect.DeepEqual(all[0], m) {
+			t.Errorf("%+v\nis not\n%+v", all[0], m)
+		}
+		if p.ID, err = tx.AddParcel(p); err != nil {
+			return err
+		}
+		if got, err := tx.Parcel(p.ID); got != p || err != nil {
+			t.Errorf("%+v\nis not\n%+v (%v)", got, p, err)
+		}
+		p.Shop, p.PickupBy, p.Status = "z", "y", parcel.Delivered
+		if err := tx.SetParcel(p); err != nil {
+			return err
+		}
+		if got, err := tx.Parcel(p.ID); got != p || err != nil {
+			t.Errorf("%+v\nis not\n%+v (%v)", got, p, err)
+		}
+		e.ParcelID, e.MailID = p.ID, m.ID
+		return tx.AddParcelEvent(e)
+	})
+	update(t, s, func(tx *Tx) error {
+		if err := tx.DeleteOldMails(day.Add(2 * time.Hour)); err != nil {
+			return err
+		}
+		e.MailID = 0 // what happened outlives the mail
+		if all, err := tx.ParcelEvents(); err != nil || len(all) != 1 || all[0] != e {
+			t.Errorf("%+v, %v", all, err)
+		}
+		if err := tx.DeleteParcel(p.ID); err != nil {
+			return err
+		}
+		if all, err := tx.ParcelEvents(); err != nil || len(all) != 0 {
+			t.Errorf("%+v, %v", all, err)
+		}
+		return nil
 	})
 }

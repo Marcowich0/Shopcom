@@ -1,8 +1,17 @@
-import { type FormEvent, type ReactNode, useRef, useState } from 'react'
-import { changePassword, refreshAll, saveKey, saveShippingRule, signOut } from '../api/actions.ts'
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from 'react'
+import { useLocation } from 'react-router'
+import {
+  changePassword,
+  deleteToken,
+  makeToken,
+  refreshAll,
+  saveKey,
+  saveShippingRule,
+  signOut,
+} from '../api/actions.ts'
 import { signedOut, store, useData } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
-import type { ItemsResponse, Settings, Shop } from '../api/types.ts'
+import type { ItemsResponse, Key, KeyName, Settings, Shop, TokenName, TokensResponse } from '../api/types.ts'
 import { clearAdding } from '../lib/adding.ts'
 import { useBusy } from '../lib/busy.ts'
 import { formatAmount, formatDate, formatDkkShort, formatWhen, parseDkk, sentence } from '../lib/format.ts'
@@ -40,7 +49,10 @@ export function SettingsScreen() {
             </ul>
           </Block>
           <PricesBlock ratesDate={data.rates.date} />
-          <FarnellBlock farnell={data.keys.farnell} />
+          <FarnellBlock saved={data.keys.farnell} />
+          {/* Not in what an older version saved on this device. */}
+          <ParcelsBlock saved={data.keys.anthropic ?? { set: false, hint: null }} />
+          <AgentsBlock />
         </>
       ) : error ? (
         <LoadError error={error} retry={retry} what="the settings" />
@@ -57,9 +69,25 @@ export function SettingsScreen() {
   )
 }
 
-function Block({ title, text, children }: { title: string; text?: ReactNode; children: ReactNode }) {
+function Block({
+  id,
+  title,
+  text,
+  children,
+}: {
+  id?: string
+  title: string
+  text?: ReactNode
+  children: ReactNode
+}) {
+  const ref = useRef<HTMLElement>(null)
+  // The block is only there once the settings are, so the browser can't find it by itself.
+  const { hash } = useLocation()
+  useEffect(() => {
+    if (id && hash === `#${id}`) ref.current?.scrollIntoView()
+  }, [id, hash])
   return (
-    <section className="settings-block">
+    <section ref={ref} id={id} className="settings-block">
       <div className="settings-label">
         <h2>{title}</h2>
         {text && <p>{text}</p>}
@@ -202,9 +230,9 @@ function PricesBlock({ ratesDate }: { ratesDate: string | null }) {
   )
 }
 
-// --- Farnell ---
+// --- Keys ---
 
-function FarnellBlock({ farnell }: { farnell: Settings['keys']['farnell'] }) {
+function KeyForm({ name, shop, saved }: { name: KeyName; shop: string; saved: Key }) {
   const [value, setValue] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, run] = useBusy()
@@ -215,31 +243,30 @@ function FarnellBlock({ farnell }: { farnell: Settings['keys']['farnell'] }) {
       setError('Paste the key first.')
       return
     }
-    if (await run(() => saveKey('farnell', value.trim()))) {
+    if (await run(() => saveKey(name, value.trim()))) {
       setValue('')
-      toast('Saved the Farnell key.')
+      toast(`Saved the ${shop} key.`)
     }
   }
   const remove = async () => {
-    if (await run(() => saveKey('farnell', null))) toast('Removed the Farnell key.')
+    if (await run(() => saveKey(name, null))) toast(`Removed the ${shop} key.`)
   }
 
   return (
-    <Block
-      title="Farnell key"
-      text="Optional. Farnell only answers apps that have a key for its product search API. Without one, a Farnell link still gives the brand and part number."
-    >
-      {farnell.set && (
+    <>
+      {saved.set && (
         <div className="key-set">
-          <p>A key is set{farnell.hint && <span className="key-hint"> {farnell.hint}</span>}</p>
+          <p>
+            A {shop} key is set{saved.hint && <span className="key-hint"> {saved.hint}</span>}
+          </p>
           <Button size="small" writes onClick={() => void remove()}>
-            Remove
+            Remove<span className="hidden"> the {shop} key</span>
           </Button>
         </div>
       )}
       <form className="inline-form" onSubmit={(event) => void submit(event)} noValidate>
         <Field
-          label={farnell.set ? 'Replace it with' : 'API key'}
+          label={saved.set ? `Replace the ${shop} key with` : `${shop} API key`}
           error={error}
           hint="Stored on the server and never shown again."
         >
@@ -254,10 +281,134 @@ function FarnellBlock({ farnell }: { farnell: Settings['keys']['farnell'] }) {
           />
         </Field>
         <Button type="submit" busy={busy} writes>
-          Save
+          Save<span className="hidden"> the {shop} key</span>
         </Button>
       </form>
+    </>
+  )
+}
+
+function FarnellBlock({ saved }: { saved: Key }) {
+  return (
+    <Block
+      title="Farnell"
+      text="Optional. Farnell only answers apps that have a key for its product search API. Without one, a Farnell link still gives the brand and part number."
+    >
+      <KeyForm name="farnell" shop="Farnell" saved={saved} />
     </Block>
+  )
+}
+
+// --- Parcels and agents ---
+
+function ParcelsBlock({ saved }: { saved: Key }) {
+  const address = `${location.origin}/api/mail`
+  return (
+    <Block
+      id="parcels"
+      title="Parcels"
+      text={
+        <>
+          Optional. Shopcom follows your parcels from the mails you forward to it. Claude, an AI from Anthropic, reads
+          each one, which costs a few øre at most. The mail, the parcels you wait for and the names of what you bought
+          lately are sent to Anthropic for that.
+        </>
+      }
+    >
+      <KeyForm name="anthropic" shop="Claude" saved={saved} />
+      <h3 className="steps-title">Forwarding</h3>
+      <p className="steps-text">
+        The service that receives your forwarded mails hands them over at this address, with a token. The README of
+        Shopcom shows how to set one up.
+      </p>
+      <Copyable text={address} what="the address" />
+      <TokenForm name="mail" what="mail token" />
+    </Block>
+  )
+}
+
+function AgentsBlock() {
+  return (
+    <Block
+      title="Agents"
+      text="Optional. With a token, an agent such as Claude Code can add items, change them, and look up prices, the buying plan and parcels. It can't delete anything or mark it as purchased."
+    >
+      <TokenForm
+        name="mcp"
+        what="agent token"
+        command={(token) =>
+          `claude mcp add --transport http --scope user shopcom ${location.origin}/mcp --header "Authorization: Bearer ${token}"`
+        }
+      />
+    </Block>
+  )
+}
+
+function Copyable({ text, what }: { text: string; what: string }) {
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      toast('Copied.')
+    } catch {
+      toast("The browser didn't allow copying. Select the text and copy it yourself.", { kind: 'error' })
+    }
+  }
+  return (
+    <div className="copy">
+      <code>{text}</code>
+      <Button size="small" icon="copy" onClick={() => void copy()}>
+        Copy<span className="hidden"> {what}</span>
+      </Button>
+    </div>
+  )
+}
+
+/** Makes and removes a token. It can only be seen right after it was made. */
+function TokenForm({ name, what, command }: { name: TokenName; what: string; command?: (token: string) => string }) {
+  const { data, error } = useData<TokensResponse>('/tokens')
+  const [made, setMade] = useState<string | null>(null)
+  const [busy, run] = useBusy()
+  const token = data?.tokens[name]
+  if (!token) return error ? <p role="alert">{error.message}</p> : <Skeleton width={180} />
+
+  const make = () => run(async () => setMade(await makeToken(name)))
+  const remove = async () => {
+    if (await run(() => deleteToken(name))) {
+      setMade(null)
+      toast(`Removed the ${what}.`)
+    }
+  }
+  return (
+    <>
+      {made && (
+        <div className="token-made" role="status">
+          <p>This is the new {what}. Copy it now, because it's never shown again.</p>
+          <Copyable text={made} what={`the ${what}`} />
+          {command && (
+            <>
+              <p>For Claude Code, run this instead:</p>
+              <Copyable text={command(made)} what="the command" />
+            </>
+          )}
+        </div>
+      )}
+      {token.set && (
+        <p className="steps-text">
+          There is {what === 'agent token' ? 'an' : 'a'} {what}, made {formatWhen(token.createdAt ?? '')}.{' '}
+          {sentence(token.usedAt ? `Last used ${formatWhen(token.usedAt)}` : 'It has not been used yet')}
+        </p>
+      )}
+      <div className="order-actions">
+        <Button size="small" busy={busy} writes onClick={() => void make()}>
+          {token.set ? `Replace the ${what}` : `Make ${what === 'agent token' ? 'an' : 'a'} ${what}`}
+        </Button>
+        {token.set && (
+          <Button size="small" look="quiet" busy={busy} writes onClick={() => void remove()}>
+            Remove<span className="hidden"> the {what}</span>
+          </Button>
+        )}
+      </div>
+    </>
   )
 }
 

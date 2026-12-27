@@ -230,4 +230,66 @@ CREATE TABLE share_lines (
 	PRIMARY KEY (share_id, pos)
 ) STRICT, WITHOUT ROWID;
 CREATE INDEX share_lines_by_image ON share_lines (image_id);
+`, `
+-- What programs sign in with. Only a hash of the token is stored.
+CREATE TABLE tokens (
+	name       TEXT PRIMARY KEY,
+	token_hash TEXT NOT NULL,
+	created_at INTEGER NOT NULL,
+	used_at    INTEGER
+) STRICT;
+
+-- Mails that were forwarded to Shopcom, kept for a short while. One in state 'waiting' is
+-- work left to do, also after a restart.
+CREATE TABLE mails (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	message_key TEXT NOT NULL UNIQUE,
+	sender      TEXT NOT NULL,
+	subject     TEXT NOT NULL,
+	sent_at     INTEGER NOT NULL,
+	received_at INTEGER NOT NULL,
+	text        TEXT NOT NULL,
+	links       TEXT NOT NULL, -- JSON
+	cut         INTEGER NOT NULL,
+	state       TEXT NOT NULL CHECK (state IN ('waiting', 'read', 'failed')),
+	summary     TEXT NOT NULL,
+	error       TEXT NOT NULL,
+	tries       INTEGER NOT NULL, -- how often it has been tried without an answer
+	retry_at    INTEGER           -- when to do that next
+) STRICT;
+CREATE INDEX mails_by_time ON mails (received_at);
+CREATE INDEX mails_by_state ON mails (state, id);
+
+-- Days are written as 2006-01-02.
+CREATE TABLE parcels (
+	id              INTEGER PRIMARY KEY AUTOINCREMENT,
+	purchase_id     INTEGER REFERENCES purchases (id) ON DELETE SET NULL,
+	shop            TEXT NOT NULL,
+	contents        TEXT NOT NULL,
+	order_number    TEXT NOT NULL,
+	carrier         TEXT NOT NULL,
+	tracking_number TEXT NOT NULL,
+	tracking_url    TEXT NOT NULL,
+	status          TEXT NOT NULL CHECK (status IN ('ordered', 'shipped', 'out_for_delivery', 'ready_for_pickup', 'delivered', 'problem')),
+	status_at       INTEGER NOT NULL, -- when that was last said
+	expected_from   TEXT NOT NULL,
+	expected_to     TEXT NOT NULL,
+	pickup_place    TEXT NOT NULL,
+	pickup_code     TEXT NOT NULL,
+	pickup_by       TEXT NOT NULL,
+	created_at      INTEGER NOT NULL
+) STRICT;
+CREATE INDEX parcels_by_purchase ON parcels (purchase_id);
+
+CREATE TABLE parcel_events (
+	id        INTEGER PRIMARY KEY AUTOINCREMENT,
+	parcel_id INTEGER NOT NULL REFERENCES parcels (id) ON DELETE CASCADE,
+	mail_id   INTEGER REFERENCES mails (id) ON DELETE SET NULL,
+	at        INTEGER NOT NULL,
+	status    TEXT NOT NULL,
+	text      TEXT NOT NULL,
+	place     TEXT NOT NULL
+) STRICT;
+CREATE INDEX parcel_events_by_parcel ON parcel_events (parcel_id, at);
+CREATE INDEX parcel_events_by_mail ON parcel_events (mail_id);
 `}

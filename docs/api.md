@@ -1,8 +1,8 @@
 # HTTP API
 
-JSON over HTTP, used only by the web app. All paths start with `/api`. Everything
-except `GET /api/health`, `GET /api/session`, `POST /api/session` and what is under
-`/api/shared/` needs a login.
+JSON over HTTP, used by the web app. All paths start with `/api`. Everything except
+`GET /api/health`, `GET /api/session`, `POST /api/session`, `POST /api/mail` and what is
+under `/api/shared/` needs a login. The MCP server at `/mcp` is described at the end.
 
 - Amounts in DKK are integers in øre, in fields ending in `Dkk`. An original price is
   `{ "minor": 1999, "currency": "EUR" }`. Times are RFC 3339 in UTC.
@@ -114,7 +114,16 @@ type Item = ItemSummary & {
 | `POST /projects` | `{ name }` | 201 `ProjectRef`, or 200 with the one that has the name already, whatever its capital letters |
 | `PATCH /projects/{id}` | `{ name }` | `ProjectRef`. 409 if another project has the name |
 | `DELETE /projects/{id}` | | 204. Its items and purchases stay, without a project |
-| `GET /settings` | | `{ shops: Shop[], keys: { farnell: { set: boolean, hint: string \| null } }, rates: { date: string \| null }, version: string }` |
+| `GET /parcels` | | `{ parcels: Parcel[], mails: Mail[], hasKey: boolean }`. The parcel last heard of and the newest mail first. Without a key, mails wait |
+| `PATCH /parcels/{id}` | `{ status }` | 204. Marc's correction, which a later mail can change |
+| `DELETE /parcels/{id}` | | 204. A new mail about it brings it back |
+| `POST /mail` | the mail as it was sent, with type `message/rfc822` | 202 `{ accepted: true }`. With the mail token instead of a login. See below |
+| `GET /mails/{id}` | | `MailText` |
+| `POST /mails/{id}/retry` | | 204. Reads a mail again that failed |
+| `GET /tokens` | | `{ tokens: { mail: Token, mcp: Token } }` |
+| `POST /tokens/{name}` | | 201 `{ token }`. It is never sent again, and the one before it stops working |
+| `DELETE /tokens/{name}` | | 204. The token stops working |
+| `GET /settings` | | `{ shops: Shop[], keys: { farnell: Key, anthropic: Key }, rates: { date: string \| null }, version: string }` |
 | `PATCH /shops/{id}` | `{ shippingFeeDkk, freeShippingFromDkk }`, both null to clear the rule | `Shop` |
 | `PUT /keys/{name}` | `{ value }` | 204. The key is never sent back |
 | `DELETE /keys/{name}` | | 204 |
@@ -125,7 +134,7 @@ priceDkk?, shippingDkk?, quantity?, priority?, notes? }`. When a link gives only
 fields, or the shop blocks it, the item is still made with what was found (at least the
 brand and MPN from a Farnell link) and has status `needs_price`. When nothing at all
 was found, the error is returned and the web app offers the form for typing it in.
-With a link, `quantity` and `priority` may be sent too. A link to a product that is on
+With a link, `quantity`, `priority` and `notes` may be sent too. A link to a product that is on
 the list through another shop adds that shop to the item, and returns 200.
 
 `PATCH /items/{id}`: `null` clears `brand`, `ean`, `mpn`, `imageUrl` and `projectId`. A new `brand`,
@@ -144,6 +153,14 @@ any new item: Buy now, quantity 1, personal, no project and no notes. No shop is
   manual price, and `foundPriceDkk` stays `null` until the shop's price changes again.
 - `shippingDkk: null` drops the amount Marc typed.
 - `stock` counts until the shop's page says something else.
+
+`POST /mail`: a program sends `Authorization: Bearer <token>`, and needs neither a login nor
+the headers against other websites. The mail may be up to 25 MB. It is read in the background.
+One that arrived before is accepted and ignored. 400, 413 and 415 mean that the same mail will
+never be accepted; 429 `rate_limited`, that too many arrived in 24 hours.
+
+`PUT /keys/{name}`: `farnell`, or `anthropic` for the key that mails are read with. A new
+`anthropic` key also starts on the mails that wait or failed.
 
 `imageUrl` in answers is always `/api/images/{id}` or `null`, except in a `SharedOrder`. The picture is downloaded
 the first time it is asked for, which can take some seconds. One that cannot be
@@ -201,6 +218,30 @@ type SharedOrder = {
   sharedAt: string; expiresAt: string
 }
 
+type Key = { set: boolean; hint: string | null }
+type Token = { set: boolean; createdAt: string | null; usedAt: string | null }
+
+type ParcelStatus = 'ordered' | 'shipped' | 'out_for_delivery' | 'ready_for_pickup' | 'delivered' | 'problem'
+// Days are written as 2026-12-31.
+type Parcel = {
+  id: number; shop: string | null; contents: string | null; orderNumber: string | null
+  carrier: string | null; trackingNumber: string | null; trackingUrl: string | null
+  status: ParcelStatus; statusAt: string; place: string | null     // where it was last
+  expectedFrom: string | null; expectedTo: string | null           // both or none
+  pickupPlace: string | null; pickupCode: string | null; pickupBy: string | null
+  purchase: { id: number; shopName: string; at: string
+              lines: { name: string; variant: string | null; imageUrl: string | null; quantity: number }[] } | null
+  // Newest first. mailId is null when the mail is deleted, or Marc set the status himself.
+  events: { at: string; status: ParcelStatus; text: string; place: string | null; mailId: number | null }[]
+}
+type Mail = {
+  id: number; from: string; subject: string; receivedAt: string
+  state: 'waiting' | 'read' | 'failed'
+  summary: string | null; error: string | null; retryAt: string | null
+}
+// "[link 1: …]" in the text is the first of links. cut means that the end is missing.
+type MailText = Mail & { text: string; links: string[]; cut: boolean }
+
 // All without shipping, which is only known for a whole order. `planned` is what is on the
 // list, Later included, at its best price now. Items without a price are only counted.
 type Split = { personalDkk: number; companyDkk: number }
@@ -238,3 +279,10 @@ These extend the types above; server and web app both follow them.
   fetched, and 404 only when it cannot be had.
 - `POST /items/{id}/offers` refuses a shop from another group than the item's.
 - A refused API key is recorded as the shop's `lastError`.
+
+## MCP server
+
+`/mcp` speaks the Model Context Protocol over streamable HTTP, without sessions, for programs
+that send `Authorization: Bearer <token>` with the agent token. Cloudflare Access applies to it
+too, if it is on. The tools describe themselves; they are in
+[internal/mcpserver](../internal/mcpserver/mcpserver.go).

@@ -225,9 +225,58 @@ export type Costs = {
 export type Project = ProjectRef & Costs
 export type ProjectsResponse = { projects: Project[]; none: Costs; shipping: Split }
 
+/** The API keys that can be stored on the server. */
+export type KeyName = 'farnell' | 'anthropic'
+export type Key = { set: boolean; hint: string | null }
+
+/** What programs sign in with: agents, and the service that forwards mails. */
+export type TokenName = 'mcp' | 'mail'
+export type Token = { set: boolean; createdAt: string | null; usedAt: string | null }
+export type TokensResponse = { tokens: Record<TokenName, Token> }
+
+export type ParcelStatus = 'ordered' | 'shipped' | 'out_for_delivery' | 'ready_for_pickup' | 'delivered' | 'problem'
+/** Something on its way, as mails told it. Days are written as 2026-12-31. */
+export type Parcel = {
+  id: number
+  shop: string | null
+  contents: string | null
+  orderNumber: string | null
+  carrier: string | null
+  trackingNumber: string | null
+  trackingUrl: string | null
+  status: ParcelStatus
+  statusAt: string
+  place: string | null
+  expectedFrom: string | null
+  expectedTo: string | null
+  pickupPlace: string | null
+  pickupCode: string | null
+  pickupBy: string | null
+  purchase: {
+    id: number
+    shopName: string
+    at: string
+    lines: { name: string; variant: string | null; imageUrl: string | null; quantity: number }[]
+  } | null
+  events: { at: string; status: ParcelStatus; text: string; place: string | null; mailId: number | null }[]
+}
+export type Mail = {
+  id: number
+  from: string
+  subject: string
+  receivedAt: string
+  state: 'waiting' | 'read' | 'failed'
+  summary: string | null
+  error: string | null
+  retryAt: string | null
+}
+/** `[link 1: …]` in the text is the first of `links`. */
+export type MailText = Mail & { text: string; links: string[]; cut: boolean }
+export type ParcelsResponse = { parcels: Parcel[]; mails: Mail[]; hasKey: boolean }
+
 export type Settings = {
   shops: Shop[]
-  keys: { farnell: { set: boolean; hint: string | null } }
+  keys: Record<KeyName, Key>
   rates: { date: string | null }
   version: string
 }

@@ -12,6 +12,7 @@ import { ItemScreen } from './screens/item.tsx'
 import { Labelling } from './screens/labels.tsx'
 import { ListScreen } from './screens/list.tsx'
 import { LoginScreen } from './screens/login.tsx'
+import { ParcelsScreen } from './screens/parcels.tsx'
 import { PlanScreen } from './screens/plan.tsx'
 import { ProjectsScreen } from './screens/projects.tsx'
 import { SettingsScreen } from './screens/settings.tsx'
@@ -26,6 +27,7 @@ const screens: { to: string; label: string; icon: IconName }[] = [
   { to: '/', label: 'List', icon: 'list' },
   { to: '/plan', label: 'Buying plan', icon: 'plan' },
   { to: '/projects', label: 'Projects', icon: 'project' },
+  { to: '/parcels', label: 'Parcels', icon: 'truck' },
   { to: '/history', label: 'History', icon: 'history' },
   { to: '/settings', label: 'Settings', icon: 'settings' },
 ]
@@ -109,6 +111,7 @@ function SignedIn() {
           <Route path="/plan" element={<PlanScreen />} />
           <Route path="/items/:id" element={<ItemScreen />} />
           <Route path="/projects" element={<ProjectsScreen />} />
+          <Route path="/parcels" element={<ParcelsScreen />} />
           <Route path="/history" element={<HistoryScreen />} />
           <Route path="/settings" element={<SettingsScreen />} />
           <Route path="/share" element={<ShareScreen />} />

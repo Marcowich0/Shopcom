@@ -190,7 +190,7 @@ func TestEveryRouteIsProtected(t *testing.T) {
 		return c
 	}
 	routes := s.srv.routes()
-	if len(routes) < 26 {
+	if len(routes) < 40 {
 		t.Fatalf("only %d routes", len(routes))
 	}
 	for _, r := range routes {
@@ -224,6 +224,12 @@ func TestEveryRouteIsProtected(t *testing.T) {
 			if (got == http.StatusForbidden) == bare[name] {
 				t.Errorf("%s with %s proof: %d", name, what, got)
 			}
+		}
+		if r.token != "" { // a program, which TestTokens is about: a session is not enough
+			if got := send(func(*http.Request) {}); got != http.StatusUnauthorized {
+				t.Errorf("%s without a token: %d", name, got)
+			}
+			continue
 		}
 		if got := send(func(req *http.Request) { req.Header.Del("Cookie") }); (got == http.StatusUnauthorized) == open[name] && name != "POST /session" {
 			t.Errorf("%s without a session: %d", name, got)

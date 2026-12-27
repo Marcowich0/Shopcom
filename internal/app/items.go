@@ -77,7 +77,7 @@ func (a *App) afterwards(ctx context.Context, fn func(tx *store.Tx) (itemID int6
 	return out, err
 }
 
-// NewItem is an item to add. Either only URL is set, or at least Name.
+// NewItem is an item to add. Without a Name, what it is comes from the page at URL.
 type NewItem struct {
 	URL              string
 	Name             string
@@ -89,6 +89,8 @@ type NewItem struct {
 	Quantity         *int64
 	Priority         *string
 	Notes            string
+	Buyer            *string
+	ProjectID        int64 // 0 for none
 }
 
 // Add puts an item on the list. If its link is already on the list, or the link turns
@@ -106,6 +108,15 @@ func (a *App) Add(ctx context.Context, n NewItem) (item Item, created bool, err 
 			return Item{}, false, err
 		}
 	}
+	if n.Buyer != nil {
+		if i.Buyer, err = buyer(*n.Buyer); err != nil {
+			return Item{}, false, err
+		}
+	}
+	if i.Notes, err = notes(n.Notes); err != nil {
+		return Item{}, false, err
+	}
+	i.ProjectID = n.ProjectID
 	if n.Name != "" {
 		return a.addByHand(ctx, i, n)
 	}
@@ -153,6 +164,9 @@ func (a *App) addLink(ctx context.Context, i store.Item, link string) (item Item
 			return same[0], nil
 		}
 		created = true
+		if err := checkProject(tx, i.ProjectID); err != nil {
+			return 0, err
+		}
 		return a.create(tx, i, r, u.String(), failure)
 	})
 	return item, created, err
@@ -339,9 +353,6 @@ func (a *App) addByHand(ctx context.Context, i store.Item, n NewItem) (item Item
 	if i.EAN, err = barcode(n.EAN); err != nil {
 		return Item{}, false, err
 	}
-	if i.Notes, err = notes(n.Notes); err != nil {
-		return Item{}, false, err
-	}
 	i.Brand, i.MPN = line(n.Brand, 100), line(n.MPN, 100)
 
 	var u *url.URL
@@ -355,6 +366,9 @@ func (a *App) addByHand(ctx context.Context, i store.Item, n NewItem) (item Item
 		}
 	}
 	item, err = a.afterwards(ctx, func(tx *store.Tx) (int64, error) {
+		if err := checkProject(tx, i.ProjectID); err != nil {
+			return 0, err
+		}
 		if i.ImageID, err = typedImage(tx, n.ImageURL); err != nil {
 			return 0, err
 		}

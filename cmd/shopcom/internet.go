@@ -10,6 +10,7 @@ import (
 	"github.com/Marcowich0/Shopcom/internal/config"
 	"github.com/Marcowich0/Shopcom/internal/currency"
 	"github.com/Marcowich0/Shopcom/internal/fetch"
+	"github.com/Marcowich0/Shopcom/internal/parcel/claude"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/shop/aliexpress"
 	"github.com/Marcowich0/Shopcom/internal/shop/avcables"
@@ -47,5 +48,7 @@ func internet(cfg config.Config, db *store.Store, log *slog.Logger) app.Internet
 		},
 		Keys: map[string]string{farnell.ID: farnell.ID},
 		Off:  map[string]bool{avcables.ID: cfg.UCPProfileURL == ""},
+
+		ReadMail: claude.New(key(db, log, app.AnthropicKey)),
 	}
 }

@@ -16,6 +16,7 @@ Work on version 1, on branch `v1`. Updated by the orchestrating agent.
 | 9 | Published image tested with the four links | yes | all four as expected |
 | 10 | Projects, and separate orders for Personal and Company | yes | checked with tests |
 | 11 | Sharing an order through a link, and running without Cloudflare Access | yes | checked with tests |
+| 12 | Following parcels from forwarded mails, and an MCP server for agents | yes | checked with tests |
 
 ## Decisions and findings
 
@@ -29,6 +30,9 @@ Not proven yet:
 - AV-Cables with an agent profile of our own. It worked with the example profile that the
   platform publishes for trying things out.
 - Farnell with a real API key.
+- Reading real mails with a real Claude API key, and what it costs. Tests use made-up mails and
+  a stand-in for Claude.
+- Mails that come through Cloudflare Email Routing.
 - Cloudflare Access, installing on a phone, the share menu and the Apple Shortcut, which
   need the deployed app.
 - What Bambu Lab charges at a Danish checkout.

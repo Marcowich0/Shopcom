@@ -10,9 +10,13 @@ import type {
   ItemPatch,
   ItemsResponse,
   ItemSummary,
+  KeyName,
   NewItem,
   NewOffer,
   OfferPatch,
+  Parcel,
+  ParcelsResponse,
+  ParcelStatus,
   Plan,
   PlanGroup,
   PlanOrder,
@@ -24,6 +28,7 @@ import type {
   Share,
   SharesResponse,
   Shop,
+  TokenName,
 } from './types.ts'
 
 const itemKey = (id: number) => `/items/${id}`
@@ -309,7 +314,55 @@ export async function saveShippingRule(
   store.invalidate('/plan')
 }
 
-export async function saveKey(name: 'farnell', value: string | null): Promise<void> {
+function changeParcels(id: number, change: (all: Parcel[]) => Parcel[], ask: () => Promise<void>): Promise<void> {
+  const apply = (data: ParcelsResponse) => ({ ...data, parcels: change(data.parcels) })
+  return store.mutate({
+    scope: `parcel ${id}`,
+    patches: [{ key: '/parcels', apply }],
+    send: ask,
+    done: () => {
+      store.update('/parcels', apply)
+      store.invalidate('/parcels')
+    },
+  })
+}
+
+export function setParcelStatus(id: number, status: ParcelStatus): Promise<void> {
+  const statusAt = new Date().toISOString()
+  return changeParcels(
+    id,
+    (all) => all.map((parcel) => (parcel.id === id ? { ...parcel, status, statusAt } : parcel)),
+    () => send<void>('PATCH', `/parcels/${id}`, { status }),
+  )
+}
+
+export function deleteParcel(id: number): Promise<void> {
+  return changeParcels(
+    id,
+    (all) => all.filter((parcel) => parcel.id !== id),
+    () => send<void>('DELETE', `/parcels/${id}`),
+  )
+}
+
+/** Reads a mail again that could not be read. */
+export async function retryMail(id: number): Promise<void> {
+  await send<void>('POST', `/mails/${id}/retry`)
+  await store.fetch('/parcels')
+}
+
+/** Makes a new token, which replaces the old one. It is only shown now. */
+export async function makeToken(name: TokenName): Promise<string> {
+  const { token } = await send<{ token: string }>('POST', `/tokens/${name}`)
+  await store.fetch('/tokens')
+  return token
+}
+
+export async function deleteToken(name: TokenName): Promise<void> {
+  await send<void>('DELETE', `/tokens/${name}`)
+  await store.fetch('/tokens')
+}
+
+export async function saveKey(name: KeyName, value: string | null): Promise<void> {
   if (value === null) await send('DELETE', `/keys/${name}`)
   else await send('PUT', `/keys/${name}`, { value })
   await store.fetch('/settings')

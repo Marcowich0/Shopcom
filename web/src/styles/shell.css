@@ -52,11 +52,12 @@
   z-index: 5;
   display: grid;
   /* As wide as each name needs, and the rest of the room shared. */
-  grid-template-columns: repeat(5, minmax(0, auto));
+  grid-template-columns: repeat(6, minmax(0, auto));
   padding: 0 calc(var(--s2) + env(safe-area-inset-right)) env(safe-area-inset-bottom)
     calc(var(--s2) + env(safe-area-inset-left));
   background: var(--sheet);
   border-top: 1px solid var(--line);
+  container-type: inline-size;
 }
 
 .nav a {
@@ -89,6 +90,21 @@
   height: 4px;
   border-radius: 0 0 4px 4px;
   background: var(--tag);
+}
+
+/* With very large text there is no room for every name, so only that of this page is shown. */
+@container (max-width: 17rem) {
+  .nav a:not([aria-current]) span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  .nav a span {
+    white-space: nowrap;
+  }
 }
 
 /* Computer: one bar on top. */
@@ -138,6 +154,7 @@
     padding: 0;
     border: 0;
     background: none;
+    container-type: normal;
   }
 
   .nav a {

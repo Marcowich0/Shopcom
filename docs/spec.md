@@ -8,10 +8,11 @@ Shopcom is a private web app that remembers what Marc needs to buy. It finds the
 same product at other shops and works out which shops to order from for the lowest
 total, including shipping.
 
-It has one user, runs at home on Poseidon, and uses no paid services.
+It has one user, runs at home on Poseidon, and needs no paid services. Following parcels is
+optional, and uses one that costs a little per mail.
 
-**Not in version 1:** alerts, groceries, used goods, gift lists, order tracking,
-placing orders, and sharing the list with other people. Automatic support for Elgiganten and
+**Not in version 1:** alerts, groceries, used goods, gift lists, placing orders, and
+sharing the list with other people. Automatic support for Elgiganten and
 RS is also left out, because both block automated requests.
 
 ## Main flow
@@ -56,6 +57,32 @@ Added by Marc on 2026-12-26. Mostly for company orders that someone else buys.
   would need something special for each one.
 - The page shows the order as it was when it was shared. The link stops working after 30
   days, or when Marc stops sharing it. Sharing changes nothing on the list.
+
+## Parcels
+
+Added by Marc on 2026-12-27. An overview of what is on its way, made from the mails that
+shops and carriers send.
+
+- **Mails come to Shopcom.** Marc forwards them, by a rule in his mailbox, to an address
+  whose mail service hands them over. Shopcom never signs in to a mailbox.
+- **An AI reads them,** not fixed rules for each shop: Claude Haiku, through Anthropic's
+  API, with Marc's own key. Without a key, mails wait and nothing is sent.
+- **Each parcel** shows the shop, how far it is, where it was last, when it is expected, how
+  to pick it up, a link to the carrier's tracking, and what was bought if it belongs to a
+  purchase in the history. What happened is listed with the mail that told it.
+- **Marc has the last word.** He can correct the status and remove a parcel. Every mail can be
+  read for 14 days, also those that were not about a parcel.
+- A mail can never do more than add or change parcels, whatever it says.
+- Not included: a map, and asking the carriers themselves.
+
+## Agents
+
+Added by Marc on 2026-12-27. Marc's own agents can use Shopcom through an MCP server, so
+that he can add things while he talks with them.
+
+- They can add and change items, choose a variant, add projects, and look up the list, prices,
+  the buying plan and parcels.
+- They cannot delete anything, mark it as purchased, share an order or change settings.
 
 ## Shops
 
@@ -156,7 +183,9 @@ The links:
 - **Projects:** what each project has cost, and what is still on the list for it, split
   into Personal and Company.
 - **History:** purchased items with price, shop, date, project and buyer.
-- **Settings:** shops, shipping rules, API keys, password.
+- **Parcels:** what is on its way, what has arrived, and the mails that came in.
+- **Settings:** shops, shipping rules, API keys, tokens for the mail service and for agents,
+  password.
 
 ### Quality bar
 
@@ -194,6 +223,8 @@ Shortcut does the same job.
 - Without the password, a visitor reaches only the login page and an order that they have
   the link to. Nothing a visitor sends without a login can change anything or make the
   server fetch an address of their choice.
+- The mail service and agents have a token each, which Marc makes and removes in Settings.
+  The one for mails can only hand over mails.
 - The login has a hashed password, limited attempts and secure cookies.
 - Cloudflare Access can still be put in front. The server then checks the proof it sends
   with each request, and shared orders only open for those whom Access lets in.

@@ -171,7 +171,7 @@ func (a *App) clock() {
 		if a.rates.stale(a.now()) {
 			a.lanes.add("rates", false, a.updateRates)
 		}
-		if err := errors.Join(a.runDue(a.ctx), a.retrySearches(a.ctx)); err != nil && a.ctx.Err() == nil {
+		if err := errors.Join(a.runDue(a.ctx), a.retrySearches(a.ctx), a.readDueMails(a.ctx)); err != nil && a.ctx.Err() == nil {
 			a.Log.Error("scheduled work could not start", "error", err)
 		}
 		select {
@@ -220,6 +220,7 @@ func (a *App) startRefresh(ctx context.Context, asked bool) (Refresh, error) {
 			tx.SetSetting(refreshRetriesKey, ""),
 			tx.RetryImages(started.Add(-retryImagesAfter)),
 			tx.DeleteUnusedImages(),
+			tx.DeleteOldMails(started.Add(-keepMails)),
 		)
 	})
 	if err == nil {

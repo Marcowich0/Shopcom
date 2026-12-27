@@ -90,6 +90,37 @@ if [ "$seed" = yes ]; then
 	patch /items/7 '{"projectId":2,"buyer":"company"}'
 	patch /items/8 '{"projectId":1,"buyer":"company"}'
 	patch /items/10 '{"projectId":1}'
+
+	# The fake reader of mails knows the fields in internal/app/fakeshops/mail.go.
+	send PUT /keys/anthropic '{"value":"any-key-will-do"}'
+	token=$(curl --silent --show-error --fail --cookie "$work/cookies" --header 'X-Shopcom: 1' --header 'Sec-Fetch-Site: same-origin' \
+		--request POST "$url/tokens/mail" | sed 's/.*"token":"\([^"]*\)".*/\1/')
+	mail() {
+		printf 'From: %s\nSubject: %s\n\n%s\n' "$1" "$2" "$3" | curl --silent --show-error --fail --output /dev/null \
+			--header "Authorization: Bearer $token" --header 'Content-Type: message/rfc822' --data-binary @- "$url/mail"
+	}
+	tomorrow=$(date -d tomorrow +%F 2>/dev/null || date -v+1d +%F)
+	mail 'Computersalg <ordre@computersalg.example>' 'We confirm your order' "Shop: Computersalg
+Order number: 4410882
+Contents: Seagate IronWolf 8TB, 2 pieces
+News: The order was confirmed."
+	mail 'GLS <noreply@gls.example>' 'Your parcel is on its way' "Shop: Computersalg
+Order number: 4410882
+Carrier: GLS
+Tracking number: 90211 4458 731
+Place: Taulov
+Expected: $tomorrow
+News: GLS has the parcel.
+Follow it at https://gls.example/track/902114458731"
+	mail 'PostNord <info@postnord.example>' 'Your parcel is ready' "Shop: AliExpress
+Contents: Camera module
+Carrier: PostNord
+Tracking number: 00370 7300 1122
+Pick up at: Super Kiosk, Main Street 4
+Code: 7788
+Before: $tomorrow
+News: The parcel waits in the parcel shop."
+	mail 'Proshop <news@proshop.example>' 'Winter sale' 'Up to half off all keyboards.'
 fi
 
 echo "Shopcom with fake shops: http://localhost:$SHOPCOM_PORT  password: $SHOPCOM_INITIAL_PASSWORD" >&2

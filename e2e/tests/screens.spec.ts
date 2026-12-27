@@ -2,6 +2,11 @@ import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { choose, expect, links, quantityOf, row, screen, test } from './shopcom.ts'
 
+const aParcel = {
+  subject: 'Your parcel is on its way',
+  text: `Shop: A shop with quite a long name\nTracking number: ${'1234567890'.repeat(4)}\nNews: It left.\nSee https://tracking.a-carrier-with-a-long-name.example/${'x'.repeat(300)}`,
+}
+
 /** Whether the page is painted dark, whatever the way it is done. */
 const isDark = (page: Page) =>
   page.evaluate(() => {
@@ -74,6 +79,9 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await page.goto('/projects')
     await expect(screen(page, /projects/i)).toBeVisible()
     await look('the projects before there are any')
+    await page.goto('/parcels')
+    await expect(page.getByRole('main').getByRole('link')).not.toHaveCount(0)
+    await look('the parcels before there are any')
 
     await api.add(links.mouse)
     await page.goto('/plan')
@@ -142,6 +150,20 @@ for (const colorScheme of ['light', 'dark'] as const) {
     await expect(page.getByRole('article')).toHaveCount(1)
     await look('the history')
 
+    await api.mail(aParcel)
+    await page.goto('/parcels')
+    await expect(row(page, /on its way/)).toBeVisible()
+    await look('a mail that waits for a key')
+    await api.saveClaudeKey()
+    await page.goto('/parcels')
+    await expect(page.getByRole('article')).toHaveCount(1)
+    await page.getByText('Details').click()
+    await look('the parcels')
+    await row(page, /on its way/).getByRole('button', { name: /open/i }).click()
+    await expect(dialog.getByRole('link')).toBeVisible()
+    await look('a mail')
+    await close()
+
     await page.goto(`/items/${items['card']}`)
     await expect(page.locator('#prices').getByRole('listitem')).toHaveCount(3)
     await look('an item')
@@ -172,6 +194,8 @@ for (const colorScheme of ['light', 'dark'] as const) {
 
     await page.goto('/settings')
     await expect(row(page, /Computersalg/)).toBeVisible()
+    await page.getByRole('button', { name: /make.*agent token/i }).click()
+    await expect(page.getByText(/^claude mcp add/)).toBeVisible()
     await look('the settings')
     await page.getByRole('button', { name: /edit.*computersalg/i }).click()
     await expect(dialog).toBeVisible()
@@ -204,6 +228,8 @@ for (const { name, width, text } of [
     await api.add(links.soldOut)
     const projectId = await api.addProject('Workshop and greenhouse automation')
     await api.change(id, { projectId, buyer: 'company' })
+    await api.saveClaudeKey()
+    await api.mail(aParcel)
     await page.setViewportSize({ width, height: 700 })
     const main = page.getByRole('main')
     await page.goto('/plan')
@@ -215,6 +241,7 @@ for (const { name, width, text } of [
       ['/plan', page.getByRole('article').first()],
       [`/items/${id}`, page.locator('#prices').getByRole('listitem').first()],
       ['/projects', row(page, /greenhouse/)],
+      ['/parcels', page.getByRole('article').first()],
       ['/history', main.getByRole('link').first()],
       ['/settings', row(page, /Computersalg/)],
     ] as const) {

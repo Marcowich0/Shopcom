@@ -2,7 +2,8 @@
 //
 // Every request passes the same checks in the same order: Cloudflare Access, the
 // headers that rule out other websites (for requests that change something), and the
-// session. A route is protected unless it says otherwise in Server.routes.
+// session. Programs, which have no session, bring a token instead of the last two. A route
+// is protected unless it says otherwise in Server.routes.
 package api
 
 import (
@@ -18,6 +19,7 @@ import (
 
 	"github.com/Marcowich0/Shopcom/internal/app"
 	"github.com/Marcowich0/Shopcom/internal/auth"
+	"github.com/Marcowich0/Shopcom/internal/mcpserver"
 )
 
 // Options configures a Server.
@@ -51,6 +53,12 @@ func New(o Options) (*Server, error) {
 	for _, r := range s.routes() {
 		mux.Handle(r.method+" /api"+r.path, s.protect(r))
 	}
+	agents := mcpserver.New(o.App, o.Log, o.Revision)
+	mux.Handle(mcpPath, s.access(s.withToken(auth.TokenMCP, func(w http.ResponseWriter, r *http.Request) error {
+		w.Header().Set("Cache-Control", "no-store")
+		agents.ServeHTTP(w, r)
+		return nil
+	})))
 	mux.Handle("/api/", s.access(func(w http.ResponseWriter, r *http.Request) error {
 		return &app.Error{Code: app.CodeNotFound, Message: "There is no such address in the API."}
 	}))
@@ -61,6 +69,10 @@ func New(o Options) (*Server, error) {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
+// mcpPath is where agents find the MCP server. It is not under /api, since it is not part
+// of the contract with the web app.
+const mcpPath = "/mcp"
+
 // handler is a request handler whose error becomes the answer.
 type handler func(http.ResponseWriter, *http.Request) error
 
@@ -70,6 +82,8 @@ type route struct {
 	// open routes work without a session, and bare ones also without Cloudflare
 	// Access.
 	open, bare bool
+	// token names the token that a program needs for this route, in place of a session.
+	token string
 }
 
 func (s *Server) routes() []route {
@@ -112,6 +126,17 @@ func (s *Server) routes() []route {
 		{method: "PATCH", path: "/projects/{id}", handle: s.renameProject},
 		{method: "DELETE", path: "/projects/{id}", handle: s.deleteProject},
 
+		{method: "GET", path: "/parcels", handle: s.parcels},
+		{method: "PATCH", path: "/parcels/{id}", handle: s.changeParcel},
+		{method: "DELETE", path: "/parcels/{id}", handle: s.deleteParcel},
+		{method: "POST", path: "/mail", handle: s.receiveMail, token: auth.TokenMail},
+		{method: "GET", path: "/mails/{id}", handle: s.mail},
+		{method: "POST", path: "/mails/{id}/retry", handle: s.retryMail},
+
+		{method: "GET", path: "/tokens", handle: s.tokens},
+		{method: "POST", path: "/tokens/{name}", handle: s.makeToken},
+		{method: "DELETE", path: "/tokens/{name}", handle: s.deleteToken},
+
 		{method: "GET", path: "/settings", handle: s.settings},
 		{method: "PATCH", path: "/shops/{id}", handle: s.setShipping},
 		{method: "PUT", path: "/keys/{name}", handle: s.setKey},
@@ -122,6 +147,10 @@ func (s *Server) routes() []route {
 
 func (s *Server) protect(r route) http.Handler {
 	h := r.handle
+	if r.token != "" {
+		// A browser never adds a token by itself, so no other website can use this.
+		return s.access(s.withToken(r.token, h))
+	}
 	if !r.open {
 		h = s.signedIn(h)
 	}

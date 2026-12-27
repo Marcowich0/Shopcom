@@ -143,6 +143,26 @@ class Api {
     await this.#call('POST', '/items', { name, shopName: 'Corner shop', priceDkk: 5000, priority: 'later' })
   }
 
+  /** Stores a key, with which the fake reader of mails reads. Any will do. */
+  async saveClaudeKey() {
+    await this.#call('PUT', '/keys/anthropic', { value: 'any-key-will-do' })
+  }
+
+  /**
+   * Hands over mails as a mail service does, one after the other. The fake reader understands
+   * lines such as `Tracking number: 1`. See internal/app/fakeshops/mail.go.
+   */
+  async mail(...mails: { subject: string; text: string }[]) {
+    const { token } = (await (await this.#call('POST', '/tokens/mail')).json()) as { token: string }
+    for (const { subject, text } of mails) {
+      const response = await this.#request.post('/api/mail', {
+        headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'message/rfc822' },
+        data: `From: A shop <post@shop.example>\r\nSubject: ${subject}\r\n\r\n${text}`,
+      })
+      expect(response.status()).toBe(202)
+    }
+  }
+
   async searched() {
     await expect
       .poll(async () => (await this.items()).filter((item) => item.status === 'searching'), {

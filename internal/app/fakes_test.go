@@ -14,6 +14,7 @@ import (
 
 	"github.com/Marcowich0/Shopcom/internal/currency"
 	"github.com/Marcowich0/Shopcom/internal/fetch"
+	"github.com/Marcowich0/Shopcom/internal/parcel"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/shop/generic"
 	"github.com/Marcowich0/Shopcom/internal/store"
@@ -155,6 +156,7 @@ type world struct {
 	pictures map[string][]byte
 	fetched  map[string]int
 	rates    func() (currency.Rates, error)
+	readMail parcel.Reader // the next start uses it
 }
 
 var goodRates = currency.Rates{Date: "2026-12-24", PerEUR: map[string]string{"DKK": "7.4604", "USD": "1.1032"}}
@@ -197,7 +199,8 @@ func (w *world) start() {
 				"computersalg": {Fee: shop.Money{Minor: 4900, Currency: "DKK"}, FreeFrom: &shop.Money{Minor: 40000, Currency: "DKK"}},
 				"bambulab":     {Fee: shop.Money{Minor: 1000, Currency: "EUR"}, Unconfirmed: true},
 			},
-			Keys: map[string]string{"farnell": "farnell"},
+			Keys:     map[string]string{"farnell": "farnell"},
+			ReadMail: w.readMail,
 		},
 	})
 	if err := w.App.Start(w.t.Context()); err != nil {

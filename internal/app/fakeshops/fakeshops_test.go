@@ -11,7 +11,7 @@ import (
 )
 
 func TestCatalogWorks(t *testing.T) {
-	in := Internet(func() string { return "" })
+	in := Internet(func() string { return "" }, func() string { return "" })
 	for _, p := range catalog {
 		u, err := url.Parse(p.url)
 		if err != nil {
@@ -42,7 +42,7 @@ func TestCatalogWorks(t *testing.T) {
 }
 
 func TestSuggestionAndBlockedShop(t *testing.T) {
-	in := Internet(func() string { return "" })
+	in := Internet(func() string { return "" }, func() string { return "" })
 	cable := catalog[11]
 	found, err := in.Shops.ByID("power").(shop.Searcher).Search(t.Context(), shop.Query{Name: cable.name, Brand: cable.brand})
 	if err != nil || len(found) != 1 {

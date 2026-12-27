@@ -83,7 +83,11 @@ func (a *App) Settings(ctx context.Context) (Settings, error) {
 			}
 			out.Shops = append(out.Shops, v)
 		}
+		names := []string{AnthropicKey}
 		for _, name := range a.Internet.Keys {
+			names = append(names, name)
+		}
+		for _, name := range names {
 			v, err := tx.Key(name)
 			if err != nil {
 				return err
@@ -128,11 +132,14 @@ func (a *App) SetShipping(ctx context.Context, shopID string, fee, freeFrom *int
 }
 
 // SetKey stores an API key, or removes it if value is "". With a new key, the shop is
-// asked about what is on the list.
+// asked about what is on the list, or the mails that wait are read.
 func (a *App) SetKey(ctx context.Context, name, value string) error {
 	value = strings.TrimSpace(value)
 	if value != "" && (len(value) < 8 || len(value) > 200 || strings.ContainsFunc(value, func(r rune) bool { return r <= ' ' || r > '~' })) {
 		return invalid("This does not look like an API key.")
+	}
+	if name == AnthropicKey {
+		return a.setMailKey(ctx, value)
 	}
 	var shopID string
 	for id, n := range a.Internet.Keys {

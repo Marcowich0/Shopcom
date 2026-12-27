@@ -113,7 +113,10 @@ func (s *Server) addItem(w http.ResponseWriter, r *http.Request) error {
 	if err := readJSON(w, r, &in); err != nil {
 		return err
 	}
-	item, created, err := s.App.Add(r.Context(), app.NewItem(in))
+	item, created, err := s.App.Add(r.Context(), app.NewItem{
+		URL: in.URL, Name: in.Name, Brand: in.Brand, EAN: in.EAN, MPN: in.MPN, ImageURL: in.ImageURL, ShopID: in.ShopID, ShopName: in.ShopName,
+		PriceDKK: in.PriceDKK, ShippingDKK: in.ShippingDKK, Quantity: in.Quantity, Priority: in.Priority, Notes: in.Notes,
+	})
 	if err != nil {
 		return err
 	}

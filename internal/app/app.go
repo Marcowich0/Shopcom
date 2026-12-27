@@ -22,6 +22,7 @@ import (
 
 	"github.com/Marcowich0/Shopcom/internal/currency"
 	"github.com/Marcowich0/Shopcom/internal/fetch"
+	"github.com/Marcowich0/Shopcom/internal/parcel"
 	"github.com/Marcowich0/Shopcom/internal/shop"
 	"github.com/Marcowich0/Shopcom/internal/shop/generic"
 	"github.com/Marcowich0/Shopcom/internal/store"
@@ -38,6 +39,8 @@ type Internet struct {
 	Shipping map[string]shop.ShippingRule
 	// Keys names the API key a shop needs, by shop ID.
 	Keys map[string]string
+	// ReadMail finds out what a mail says about parcels. Nil if this server cannot.
+	ReadMail parcel.Reader
 	// Off holds the IDs of shops that this server is not set up to search.
 	Off map[string]bool
 }

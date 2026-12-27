@@ -15,5 +15,5 @@ import (
 // internet replaces every shop with one that is built in. This file is only part of a
 // build with the tag e2e, for the browser tests and for working on the web app.
 func internet(_ config.Config, db *store.Store, log *slog.Logger) app.Internet {
-	return fakeshops.Internet(key(db, log, farnell.ID))
+	return fakeshops.Internet(key(db, log, farnell.ID), key(db, log, app.AnthropicKey))
 }

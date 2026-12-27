@@ -21,7 +21,6 @@ const (
 	gzipFrom = 1024 // smaller answers are not worth compressing
 
 	codeUnauthorized = "unauthorized"
-	codeRateLimited  = "rate_limited"
 	codeInternal     = "internal"
 )
 
@@ -43,6 +42,7 @@ var statuses = map[string]int{
 	app.CodeNotProduct:  http.StatusUnprocessableEntity,
 	app.CodeNeedsKey:    http.StatusUnprocessableEntity,
 	app.CodeUnreachable: http.StatusUnprocessableEntity,
+	app.CodeRateLimited: http.StatusTooManyRequests,
 }
 
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
@@ -58,7 +58,7 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 		out = *direct
 	case errors.As(err, &limited):
 		retryAfter(w, limited.Wait)
-		out = httpError{http.StatusTooManyRequests, codeRateLimited, "Too many attempts. Wait a little before trying again."}
+		out = httpError{http.StatusTooManyRequests, app.CodeRateLimited, "Too many attempts. Wait a little before trying again."}
 	case errors.As(err, &pending):
 		retryAfter(w, pending.Wait)
 		out = httpError{http.StatusServiceUnavailable, app.CodeUnreachable, "The picture is still being fetched from the shop."}

@@ -26,6 +26,7 @@ const (
 	CodeNotProduct  = "not_product"
 	CodeNeedsKey    = "needs_key"
 	CodeUnreachable = "unreachable"
+	CodeRateLimited = "rate_limited"
 )
 
 func invalid(format string, args ...any) error {

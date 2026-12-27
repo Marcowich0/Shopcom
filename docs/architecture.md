@@ -15,10 +15,14 @@ How the code is put together, and the decisions made where the spec left room.
 | `internal/match` | Compares two products: same, suggestion, or no match, with the reason. |
 | `internal/currency` | Daily exchange rates to DKK. |
 | `internal/plan` | The buying plan: exact minimum total. Pure functions. |
+| `internal/mail` | Turns a mail as it was sent into plain text and a list of links. No I/O. |
+| `internal/parcel` | Shared types for parcels, and `Reader`, which says what a mail tells about them. |
+| `internal/parcel/claude` | The `Reader` that asks Claude. The only package that knows Anthropic's API. |
 | `internal/store` | SQLite: schema, migrations, queries. |
-| `internal/auth` | Password hash, sessions, attempt limits, Cloudflare Access proof. |
-| `internal/app` | Use cases: add, match, refresh, plan, purchase, undo, share. Background jobs. |
-| `internal/api` | HTTP JSON API and the embedded web app. |
+| `internal/auth` | Password hash, sessions, attempt limits, tokens for programs, Cloudflare Access proof. |
+| `internal/app` | Use cases: add, match, refresh, plan, purchase, undo, share, parcels. Background jobs. |
+| `internal/mcpserver` | The MCP server for agents: use cases of `internal/app` as tools. |
+| `internal/api` | HTTP JSON API, the embedded web app, and the door to the MCP server. |
 | `web` | React and TypeScript app, embedded with `-tags webdist`. |
 | `e2e` | Playwright tests against the real binary with fake shops. |
 
@@ -112,3 +116,22 @@ How the code is put together, and the decisions made where the spec left room.
   a header, which anyone can write, so it is only believed next to a proof from Access, or
   if `SHOPCOM_CLIENT_IP_HEADER` names it. Without that, everyone counts as one visitor, and
   a stranger who guesses makes Marc wait too, for up to an hour.
+- **Mails are pushed to Shopcom,** not fetched from a mailbox: it needs no password to the
+  mailbox, and only sees what is forwarded. Anything that can send a request can hand them over.
+- **One question to the model per mail,** and not an agent with tools. The model gets the mail,
+  the parcels that are followed and the recent purchases, and fills in a form. A mail is written
+  by a stranger, so nothing it says can make the model do anything; at worst the form is wrong.
+- **The form is checked.** A parcel or purchase must be one that the model was told about. Order
+  numbers, tracking numbers and pickup codes must be in the mail, links are chosen by their number
+  in the mail, and days must be close to the date of the mail.
+- **Which parcel a mail is about** is settled by the tracking number, then by the model, then by
+  the order number. A second tracking number in an order is a second parcel.
+- **Older mails never undo newer ones.** They fill in what is missing, since mails can arrive in
+  the wrong order.
+- **A removed parcel comes back** if there is a new mail about it.
+- **Mails cost money,** so at most 200 in 24 hours are accepted, the same mail counts once, and
+  one that gets no answer is tried six times. They are deleted after 14 days; the parcels stay.
+- **A token for each kind of program,** and only its hash is stored. The one for mails lies at a
+  mail service, so it opens nothing else.
+- **Agents get no way to delete, buy or share,** since they also read web pages and mails written
+  by others. Tracking links are left out of what they see for the same reason.

@@ -6,8 +6,10 @@ shops, and works out which shops to order from for the lowest total, shipping in
 You then buy at the shops yourself. What you buy for yourself and for your company is kept in
 separate orders, and projects show what each thing you are working on costs. If someone else
 does the buying, share an order: they get a link to a page with everything that is in it.
+Forward the mails you get about parcels, and Shopcom shows where they are.
 
-It is made for one person, runs at home in one container, and uses no paid services.
+It is made for one person, runs at home in one container, and needs no paid services.
+Following parcels is optional, and uses Claude, which costs a little per mail.
 [docs/spec.md](docs/spec.md) says what it does and why.
 
 ## Try it
@@ -84,7 +86,7 @@ They come from environment variables. Everything else is set in the app.
 ### Data and backup
 
 Everything is in the data folder. `shopcom.db` holds the list, prices, purchases, pictures,
-settings and the Farnell key, so treat a copy of it as a secret. `power-products.gz` is a
+parcels, mails, settings and API keys, so treat a copy of it as a secret. `power-products.gz` is a
 list of Power's products that is fetched again when it is missing.
 
 To back up, stop the container and copy the folder. The newest changes can be in
@@ -119,6 +121,67 @@ refused for that reason.
 
 Shopcom identifies itself as a program, asks slowly, and stops when a shop asks it to. It
 does not work around shops that block it.
+
+## Parcels
+
+Shopcom can follow your parcels from the mails that shops and carriers send you. You need two
+things:
+
+1. **A Claude API key** from the [Claude Console](https://platform.claude.com/), entered in
+   Settings. Claude Haiku reads each mail. Set a spending limit there if you like. Shopcom
+   accepts at most 200 mails in 24 hours.
+2. **A way for mails to get in.** Make a mail token in Settings. Shopcom then takes any mail that
+   is sent to `/api/mail` as it is:
+
+   ```sh
+   curl https://shopcom.example.com/api/mail --data-binary @some-mail.eml \
+     -H 'Authorization: Bearer <mail token>' -H 'Content-Type: message/rfc822'
+   ```
+
+With a domain at Cloudflare, [Email Routing](https://developers.cloudflare.com/email-routing/)
+can do that for free. It takes over all mail for the domain or subdomain it is turned on for, so
+do not use one that has a mailbox already. Make an Email Worker with this code, and the secrets
+`SHOPCOM_URL` and `SHOPCOM_MAIL_TOKEN`:
+
+```js
+export default {
+  async email(message, env) {
+    const answer = await fetch(`${env.SHOPCOM_URL}/api/mail`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${env.SHOPCOM_MAIL_TOKEN}`, 'Content-Type': 'message/rfc822' },
+      body: await new Response(message.raw).arrayBuffer(),
+    })
+    // Shopcom will never want these, so sending them again does not help.
+    if ([400, 413].includes(answer.status)) return
+    // An error here makes the sender try again later.
+    if (!answer.ok) throw new Error(`Shopcom answered ${answer.status}`)
+  },
+}
+```
+
+Route an address that is hard to guess to it, and let a filter in your mailbox forward mails
+about orders there. If your mailbox first sends a code to confirm the address, you find it under
+Mails on the Parcels page, also before there is a key.
+
+**What is sent to Anthropic:** the text of each forwarded mail, the parcels you wait for, and the
+names of what you marked as purchased in the last 60 days. Nothing is sent without a key. Shopcom
+deletes mails after 14 days.
+
+## Agents
+
+Shopcom has an MCP server at `/mcp`, so that an agent can put things on the list while you talk
+with it. Make an agent token in Settings, which then shows the command for Claude Code:
+
+```sh
+claude mcp add --transport http --scope user shopcom https://shopcom.example.com/mcp \
+  --header 'Authorization: Bearer <agent token>'
+```
+
+An agent can add and change items, choose variants, add projects, and look up prices, the buying
+plan and parcels. It cannot delete anything, mark it as purchased or share it.
+
+Behind Cloudflare Access, both the agent and the mail service also have to send the two headers
+of a [service token](https://developers.cloudflare.com/cloudflare-one/access-controls/service-credentials/service-tokens/).
 
 ## Development
 

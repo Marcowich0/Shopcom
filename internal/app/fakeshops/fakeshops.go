@@ -45,8 +45,9 @@ const (
 	blocked = "elgiganten.dk"
 )
 
-// Internet returns the fake shops. farnellKey returns the stored API key; any will do.
-func Internet(farnellKey func() string) app.Internet {
+// Internet returns the fake shops, and a fake reader of mails. The arguments return the
+// stored API keys; any will do.
+func Internet(farnellKey, anthropicKey func() string) app.Internet {
 	searching := func(id, name string, hosts ...string) shop.Connector {
 		return searcher{&connector{id: id, name: name, group: shop.GroupCompare, hosts: hosts}}
 	}
@@ -71,7 +72,8 @@ func Internet(farnellKey func() string) app.Internet {
 			"computersalg": fixed(49_00, 400_00),
 			"bambulab":     {Fee: shop.Money{Minor: 10_00, Currency: "EUR"}, FreeFrom: &shop.Money{Minor: 55_00, Currency: "EUR"}, Unconfirmed: true},
 		},
-		Keys: map[string]string{farnell: farnell},
+		Keys:     map[string]string{farnell: farnell},
+		ReadMail: mailReader(anthropicKey),
 	}
 }
 

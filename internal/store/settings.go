@@ -85,3 +85,40 @@ func (t *Tx) DeleteOtherSessions(tokenHash string) error {
 func (t *Tx) DeleteOldSessions(created, seen time.Time) error {
 	return t.exec(`DELETE FROM sessions WHERE created_at < ? OR seen_at < ?`, at(created), at(seen))
 }
+
+// Token is what a program signs in with. Only a hash of it is stored.
+type Token struct {
+	Name, Hash        string
+	CreatedAt, UsedAt time.Time
+}
+
+func scanToken(scan func(...any) error) (Token, error) {
+	var k Token
+	err := scan(&k.Name, &k.Hash, ms{&k.CreatedAt}, ms{&k.UsedAt})
+	return k, err
+}
+
+const tokenQuery = `SELECT name, token_hash, created_at, used_at FROM tokens `
+
+// Tokens returns every token.
+func (t *Tx) Tokens() ([]Token, error) { return list(t, scanToken, tokenQuery+`ORDER BY name`) }
+
+// Token returns the token with that name.
+func (t *Tx) Token(name string) (Token, error) {
+	return one(t, scanToken, tokenQuery+`WHERE name = ?`, name)
+}
+
+// SetToken stores k in place of the one with that name.
+func (t *Tx) SetToken(k Token) error {
+	return t.exec(`INSERT OR REPLACE INTO tokens (name, token_hash, created_at, used_at) VALUES (?, ?, ?, ?)`, k.Name, k.Hash, at(k.CreatedAt), at(k.UsedAt))
+}
+
+// UseToken records that a token was used.
+func (t *Tx) UseToken(name string, used time.Time) error {
+	return t.exec(`UPDATE tokens SET used_at = ? WHERE name = ?`, at(used), name)
+}
+
+// DeleteToken removes a token.
+func (t *Tx) DeleteToken(name string) error {
+	return t.change(`DELETE FROM tokens WHERE name = ?`, name)
+}
