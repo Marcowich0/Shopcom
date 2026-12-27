@@ -304,7 +304,13 @@ func TestMailLimits(t *testing.T) {
 		t.Error(err)
 	}
 	w.pass(keepMails + time.Minute)
-	until(t, "the nightly refresh deletes old mails", func() bool { return len(b.all().Mails) == 0 })
+	until(t, "a refresh deletes old mails", func() bool {
+		// One that started before the clock moved counts from then, so ask until it is done.
+		if _, err := w.RefreshAll(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return len(b.all().Mails) == 0
+	})
 }
 
 func TestAddWithProjectAndBuyer(t *testing.T) {
