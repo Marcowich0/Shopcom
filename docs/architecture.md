@@ -19,7 +19,7 @@ How the code is put together, and the decisions made where the spec left room.
 | `internal/parcel` | Shared types for parcels, and `Reader`, which says what a mail tells about them. |
 | `internal/parcel/claude` | The `Reader` that asks Claude. The only package that knows Anthropic's API. |
 | `internal/store` | SQLite: schema, migrations, queries. |
-| `internal/auth` | Password hash, sessions, attempt limits, tokens for programs, Cloudflare Access proof. |
+| `internal/auth` | Password hash, signing in with Google, sessions, attempt limits, tokens for programs, Cloudflare Access proof. |
 | `internal/app` | Use cases: add, match, refresh, plan, purchase, undo, share, parcels. Background jobs. |
 | `internal/mcpserver` | The MCP server for agents: use cases of `internal/app` as tools. |
 | `internal/api` | HTTP JSON API, the embedded web app, and the door to the MCP server. |
@@ -109,6 +109,15 @@ How the code is put together, and the decisions made where the spec left room.
   service worker and the data kept on the device.
 - **First password** comes from `SHOPCOM_INITIAL_PASSWORD`, used only while the
   database has none. After that it is changed in Settings.
+- **Google replaces the password** when its three settings are there, so that there is one way
+  in. The stored password is kept: without the settings it works again, should Google ever
+  refuse. Sessions that exist when the login or the account is changed stay valid.
+- **The page of Google** is reached by redirects from the server, so the web app needs no script
+  from Google. State, PKCE verifier and the page to return to are in a cookie for ten minutes.
+  The ID token comes straight from Google over https, so its signature is not checked. Its
+  audience, issuer, end and verified address are.
+- **The address registered at Google** is made from the host of the request. Google refuses any
+  other than the registered one, so it needs no setting.
 - **Cloudflare Access** is on unless it is switched off on purpose: the server refuses to
   start without `SHOPCOM_ACCESS_TEAM_DOMAIN` and `SHOPCOM_ACCESS_AUD`, unless
   `SHOPCOM_ACCESS_DISABLED=true` is set.

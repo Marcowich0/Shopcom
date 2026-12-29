@@ -33,3 +33,12 @@ test('signing out leaves nothing behind on the device', async ({ page, api }) =>
   await expect(page.getByLabel('Password', { exact: true })).toBeVisible()
   await expect(row(page, /Tapo P110/)).toBeHidden()
 })
+
+test('offers Google in place of the password when the server says so', async ({ page, context }) => {
+  // Google itself is played by the tests of internal/api.
+  await context.route('**/api/session', (route) => route.fulfill({ json: { authenticated: false, method: 'google' } }))
+  await page.goto('/plan?google=refused')
+  await expect(page.getByRole('alert')).toBeVisible()
+  await expect(page.getByRole('link', { name: /google/i })).toHaveAttribute('href', '/api/session/google?to=%2Fplan')
+  await expect(page.getByLabel('Password', { exact: true })).toBeHidden()
+})

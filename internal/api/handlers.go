@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strconv"
 
 	"github.com/Marcowich0/Shopcom/internal/app"
@@ -21,7 +22,64 @@ func (s *Server) session(w http.ResponseWriter, r *http.Request) error {
 	if err != nil && !errors.Is(err, auth.ErrNoSession) {
 		return err
 	}
-	return writeJSON(w, r, http.StatusOK, map[string]bool{"authenticated": err == nil})
+	return writeJSON(w, r, http.StatusOK, map[string]any{"authenticated": err == nil, "method": s.method()})
+}
+
+// method is how one signs in.
+func (s *Server) method() string {
+	if s.Auth.WithGoogle() {
+		return "google"
+	}
+	return "password"
+}
+
+func (s *Server) startGoogle(w http.ResponseWriter, r *http.Request) error {
+	address, cookie, err := s.Auth.StartGoogle(r, r.URL.Query().Get("to"))
+	if err != nil {
+		return s.loginError(r, err)
+	}
+	http.SetCookie(w, cookie)
+	return redirect(w, address)
+}
+
+// finishGoogle always ends on a page of the web app, since a person is looking.
+func (s *Server) finishGoogle(w http.ResponseWriter, r *http.Request) error {
+	cookies, to, err := s.Auth.FinishGoogle(r)
+	if errors.Is(err, auth.ErrGoogleOff) {
+		return s.loginError(r, err)
+	}
+	for _, c := range cookies {
+		http.SetCookie(w, c)
+	}
+	switch {
+	case err == nil, errors.Is(err, auth.ErrCancelled):
+	case errors.Is(err, auth.ErrStranger):
+		s.Log.Warn("a Google account other than SHOPCOM_GOOGLE_EMAIL tried to sign in", "client", s.client(r))
+		to = withResult(to, "refused")
+	default:
+		s.Log.Warn("signing in with Google failed", "client", s.client(r), "error", err)
+		to = withResult(to, "failed")
+	}
+	return redirect(w, to)
+}
+
+// withResult tells the login screen what went wrong.
+func withResult(to, result string) string {
+	u, err := url.Parse(to)
+	if err != nil {
+		return "/?google=" + result
+	}
+	q := u.Query()
+	q.Set("google", result)
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func redirect(w http.ResponseWriter, to string) error {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", to)
+	w.WriteHeader(http.StatusSeeOther)
+	return nil
 }
 
 func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
@@ -33,13 +91,13 @@ func (s *Server) signIn(w http.ResponseWriter, r *http.Request) error {
 	}
 	cookie, err := s.Auth.SignIn(r.Context(), s.client(r), in.Password)
 	if err != nil {
-		return s.passwordError(r, err)
+		return s.loginError(r, err)
 	}
 	http.SetCookie(w, cookie)
-	return writeJSON(w, r, http.StatusOK, map[string]bool{"authenticated": true})
+	return writeJSON(w, r, http.StatusOK, map[string]any{"authenticated": true, "method": s.method()})
 }
 
-func (s *Server) passwordError(r *http.Request, err error) error {
+func (s *Server) loginError(r *http.Request, err error) error {
 	var limited *auth.LimitedError
 	switch {
 	case errors.Is(err, auth.ErrWrong):
@@ -47,6 +105,10 @@ func (s *Server) passwordError(r *http.Request, err error) error {
 		return &httpError{http.StatusUnauthorized, codeUnauthorized, "The password is wrong."}
 	case errors.As(err, &limited):
 		s.Log.Warn("too many wrong passwords", "client", s.client(r))
+	case errors.Is(err, auth.ErrPasswordOff):
+		return &app.Error{Code: app.CodeNotFound, Message: "Shopcom has no password. Sign in with Google."}
+	case errors.Is(err, auth.ErrGoogleOff):
+		return &app.Error{Code: app.CodeNotFound, Message: "Signing in with Google is not set up."}
 	case errors.Is(err, auth.ErrWeak):
 		return &app.Error{Code: app.CodeInvalid, Message: "The new password must have 12 to 256 characters."}
 	}
@@ -73,7 +135,7 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if err := s.Auth.ChangePassword(r, s.client(r), in.Current, in.Next); err != nil {
-		return s.passwordError(r, err)
+		return s.loginError(r, err)
 	}
 	return done(w)
 }

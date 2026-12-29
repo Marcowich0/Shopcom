@@ -57,6 +57,16 @@ let session: SessionState = 'unknown'
 const sessionListeners = new Set<() => void>()
 const otherTabs = new BroadcastChannel('shopcom')
 
+/** How one signs in, or null until the server has said so. */
+export type SignInMethod = 'password' | 'google'
+let method: SignInMethod | null = null
+
+function setMethod(next: SignInMethod) {
+  if (method === next) return
+  method = next
+  for (const listener of sessionListeners) listener()
+}
+
 function setSession(next: SessionState) {
   if (session === next) return
   session = next
@@ -81,7 +91,8 @@ let checkAgain: ReturnType<typeof setTimeout> | undefined
 export async function checkSession() {
   clearTimeout(checkAgain)
   try {
-    const { data } = await request<{ authenticated: boolean }>('GET', '/session')
+    const { data } = await request<{ authenticated: boolean; method: SignInMethod }>('GET', '/session')
+    setMethod(data.method)
     if (data.authenticated) setSession('in')
     else if (session === 'in') signedOut('expired')
     else setSession('out')
@@ -94,15 +105,13 @@ export async function checkSession() {
   }
 }
 
-export function useSession(): SessionState {
-  return useSyncExternalStore(
-    (listener) => {
-      sessionListeners.add(listener)
-      return () => sessionListeners.delete(listener)
-    },
-    () => session,
-  )
+function onSession(listener: () => void) {
+  sessionListeners.add(listener)
+  return () => sessionListeners.delete(listener)
 }
+
+export const useSession = (): SessionState => useSyncExternalStore(onSession, () => session)
+export const useSignInMethod = (): SignInMethod | null => useSyncExternalStore(onSession, () => method)
 
 export function startCache() {
   try {

@@ -9,7 +9,7 @@ import {
   saveShippingRule,
   signOut,
 } from '../api/actions.ts'
-import { signedOut, store, useData } from '../api/cache.ts'
+import { signedOut, store, useData, useSignInMethod } from '../api/cache.ts'
 import { ApiError } from '../api/client.ts'
 import type { ItemsResponse, Key, KeyName, Settings, Shop, TokenName, TokensResponse } from '../api/types.ts'
 import { clearAdding } from '../lib/adding.ts'
@@ -26,6 +26,7 @@ import { PhoneHelp } from './phone-help.tsx'
 
 export function SettingsScreen() {
   const { data, error, at } = useData<Settings>('/settings')
+  const method = useSignInMethod()
   const retry = () => void store.fetch('/settings')
   return (
     <div className="settings">
@@ -63,7 +64,7 @@ export function SettingsScreen() {
       <Block title="On your phone" text="Install Shopcom, and add products from the share menu of any app.">
         <PhoneHelp />
       </Block>
-      <PasswordBlock />
+      {method === 'password' && <PasswordBlock />}
       <SignOutBlock version={data?.version ?? null} />
     </div>
   )
