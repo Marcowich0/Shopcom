@@ -185,7 +185,7 @@ The links:
 - **History:** purchased items with price, shop, date, project and buyer.
 - **Parcels:** what is on its way, what has arrived, and the mails that came in.
 - **Settings:** shops, shipping rules, API keys, tokens for the mail service and for agents,
-  password.
+  and the password if there is one.
 
 ### Quality bar
 
@@ -220,12 +220,14 @@ Shortcut does the same job.
 
 - Shopcom can be reached from the internet, since shared orders must open for anyone who
   has the link. Decided by Marc on 2026-12-26; until then, Cloudflare Access was in front.
-- Without the password, a visitor reaches only the login page and an order that they have
+- Without signing in, a visitor reaches only the login page and an order that they have
   the link to. Nothing a visitor sends without a login can change anything or make the
   server fetch an address of their choice.
 - The mail service and agents have a token each, which Marc makes and removes in Settings.
   The one for mails can only hand over mails.
-- The login has a hashed password, limited attempts and secure cookies.
+- Marc signs in with Google, which lets in one account only. Decided by Marc on 2026-12-29;
+  until then, there was a password. Without the settings for Google, the login is a hashed
+  password with limited attempts. Both use secure cookies.
 - Cloudflare Access can still be put in front. The server then checks the proof it sends
   with each request, and shared orders only open for those whom Access lets in.
 - The app opens links that are pasted in, so it must refuse addresses on the home

@@ -181,6 +181,7 @@ func TestEveryRouteIsProtected(t *testing.T) {
 	s := newSite(t, noShops(t), true)
 	cookie := s.signIn()
 	bare, open := map[string]bool{"GET /health": true}, map[string]bool{"GET /health": true, "GET /session": true, "POST /session": true,
+		"GET /session/google": true, "GET /session/google/callback": true,
 		"GET /shared/{token}": true, "GET /shared/{token}/images/{line}": true}
 	stranger := accesstest.New(t)
 	now := time.Now()
@@ -281,7 +282,7 @@ func TestWithoutKeysNobodyGetsIn(t *testing.T) {
 
 func TestSessions(t *testing.T) {
 	s := newSite(t, noShops(t), false)
-	if w := s.do(s.request("GET", "/api/session", nil)); w.Body.String() != `{"authenticated":false}` {
+	if w := s.do(s.request("GET", "/api/session", nil)); w.Body.String() != `{"authenticated":false,"method":"password"}` {
 		t.Error(w.Body)
 	}
 	if w := s.do(s.request("POST", "/api/session", map[string]string{"password": "wrong"})); w.Code != 401 || errorCode(t, w.Body.Bytes()) != "unauthorized" {

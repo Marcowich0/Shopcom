@@ -33,7 +33,8 @@ Then open <http://localhost:8080>. To build the image yourself, run
 There are two ways to reach it from the internet. Both need https.
 
 - **With its own login only.** Orders that you share then open for anyone who has the link.
-  Everything else needs the password, so choose a long one that you use nowhere else. Set
+  Everything else needs your [Google account](#sign-in-with-google) or a password. Choose a long
+  one that you use nowhere else. Set
   `SHOPCOM_ACCESS_DISABLED=true`, and `SHOPCOM_CLIENT_IP_HEADER` as described below.
 - **Behind [Cloudflare Access](https://developers.cloudflare.com/cloudflare-one/policies/access/)**,
   which turns strangers away before they reach your server. Shopcom also checks the proof
@@ -74,6 +75,9 @@ They come from environment variables. Everything else is set in the app.
 | `SHOPCOM_ACCESS_TEAM_DOMAIN` | | Required with Access. Your team's domain, such as `example.cloudflareaccess.com` |
 | `SHOPCOM_ACCESS_AUD` | | Required with Access. The Application Audience (AUD) tag of the Access application |
 | `SHOPCOM_INITIAL_PASSWORD` | | The first password, of at least 12 characters. Required until there is one, and ignored after that. Change it in Settings, then remove this variable |
+| `SHOPCOM_GOOGLE_CLIENT_ID` | | Sign in with Google in place of the password, see below. Needs the next two |
+| `SHOPCOM_GOOGLE_CLIENT_SECRET` | | The secret that belongs to the client ID |
+| `SHOPCOM_GOOGLE_EMAIL` | | The address of the one Google account that may sign in |
 | `SHOPCOM_ACCESS_DISABLED` | `false` | `true` runs without Cloudflare Access |
 | `SHOPCOM_CLIENT_IP_HEADER` | | Without Access: the header in which your proxy puts the visitor's address, such as `Cf-Connecting-Ip` behind Cloudflare. Without it, someone who guesses passwords makes you wait too. The proxy must overwrite what visitors send in it, and Shopcom must not be reachable around the proxy |
 | `SHOPCOM_PLAIN_HTTP` | `false` | `true` allows signing in without https. For local use only, and needs the one above |
@@ -82,6 +86,19 @@ They come from environment variables. Everything else is set in the app.
 | `SHOPCOM_HOST` | all | The IP address to listen on |
 | `SHOPCOM_PORT` | `8080` | The port to listen on |
 | `TZ` | `Europe/Copenhagen` | The time zone, for the daily price check |
+
+### Sign in with Google
+
+1. Make a project in the [Google Cloud console](https://console.cloud.google.com/projectcreate),
+   and set up its **Google Auth Platform** with the audience **External**. While it is in testing,
+   add your account as a test user.
+2. Under **Clients**, make a **Web application** with the redirect URI
+   `https://shopcom.example.com/api/session/google/callback`, at your own address.
+3. Set the three `SHOPCOM_GOOGLE_…` variables. No password is needed then, and an existing one stops
+   working. It works again when you remove them.
+
+Your proxy must pass on the `Host` header. If it logs addresses, leave out those that start with
+`/api/session/google`, which hold single-use codes.
 
 ### Data and backup
 

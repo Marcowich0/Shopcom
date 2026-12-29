@@ -79,7 +79,11 @@ func serve() error {
 		return err
 	}
 	defer db.Close()
-	door, err := auth.New(ctx, auth.Options{Store: db, PlainHTTP: cfg.PlainHTTP}, cfg.InitialPassword)
+	var google *auth.Google
+	if cfg.GoogleClientID != "" {
+		google = auth.NewGoogle(cfg.GoogleClientID, cfg.GoogleClientSecret, cfg.GoogleEmail, nil)
+	}
+	door, err := auth.New(ctx, auth.Options{Store: db, PlainHTTP: cfg.PlainHTTP, Google: google}, cfg.InitialPassword)
 	if err != nil {
 		return err
 	}
@@ -88,8 +92,8 @@ func serve() error {
 		access = auth.NewAccess(cfg.AccessTeam, cfg.AccessAudience, log, nil)
 		go access.Prepare(ctx)
 	} else {
-		log.Info("Cloudflare Access is switched off: only the password protects Shopcom")
-		if !cfg.PlainHTTP && cfg.ClientIPHeader == "" {
+		log.Info("Cloudflare Access is switched off: only its own login protects Shopcom", "google", google != nil)
+		if google == nil && !cfg.PlainHTTP && cfg.ClientIPHeader == "" {
 			log.Warn("SHOPCOM_CLIENT_IP_HEADER is not set: behind a proxy, a stranger who guesses passwords makes everyone wait")
 		}
 	}

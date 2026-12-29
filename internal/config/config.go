@@ -26,6 +26,9 @@ type Config struct {
 	ClientIPHeader string
 	// InitialPassword is used if the database has no password yet.
 	InitialPassword string
+	// The OAuth client at Google, and the address of the one account that may sign in. All
+	// are empty if the password is used.
+	GoogleClientID, GoogleClientSecret, GoogleEmail string
 	// PlainHTTP means the browser reaches the server without https.
 	PlainHTTP bool
 	// UCPProfileURL is the public address of the agent profile that AV-Cables' API
@@ -41,6 +44,8 @@ const (
 )
 
 var teamDomain = regexp.MustCompile(`^[a-z0-9][a-z0-9-]*\.cloudflareaccess\.com$`)
+
+var emailAddress = regexp.MustCompile(`^[^@\s,;]+@[^@\s,;]+\.[^@\s,;]+$`)
 
 var headerName = regexp.MustCompile(`^[A-Za-z0-9-]+$`)
 
@@ -72,7 +77,7 @@ func readPort(getenv func(string) string) (string, error) {
 }
 
 // Load reads the configuration. The error names everything that is wrong, and never
-// contains a password.
+// contains a password or another secret.
 func Load(getenv func(string) string) (Config, error) {
 	var errs []error
 	wrong := func(format string, args ...any) { errs = append(errs, fmt.Errorf(format, args...)) }
@@ -96,13 +101,16 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 
 	c := Config{
-		Data:            or(get("SHOPCOM_DATA"), defaultData),
-		InitialPassword: get("SHOPCOM_INITIAL_PASSWORD"),
-		PlainHTTP:       flag("SHOPCOM_PLAIN_HTTP"),
-		UCPProfileURL:   get("SHOPCOM_UCP_PROFILE_URL"),
-		AccessTeam:      strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(get("SHOPCOM_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
-		AccessAudience:  get("SHOPCOM_ACCESS_AUD"),
-		ClientIPHeader:  get("SHOPCOM_CLIENT_IP_HEADER"),
+		Data:               or(get("SHOPCOM_DATA"), defaultData),
+		InitialPassword:    get("SHOPCOM_INITIAL_PASSWORD"),
+		GoogleClientID:     strings.TrimSpace(get("SHOPCOM_GOOGLE_CLIENT_ID")),
+		GoogleClientSecret: strings.TrimSpace(get("SHOPCOM_GOOGLE_CLIENT_SECRET")),
+		GoogleEmail:        strings.TrimSpace(get("SHOPCOM_GOOGLE_EMAIL")),
+		PlainHTTP:          flag("SHOPCOM_PLAIN_HTTP"),
+		UCPProfileURL:      get("SHOPCOM_UCP_PROFILE_URL"),
+		AccessTeam:         strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(get("SHOPCOM_ACCESS_TEAM_DOMAIN")), "https://"), "/"),
+		AccessAudience:     get("SHOPCOM_ACCESS_AUD"),
+		ClientIPHeader:     get("SHOPCOM_CLIENT_IP_HEADER"),
 	}
 	port, err := readPort(get)
 	if err != nil {
@@ -130,6 +138,21 @@ func Load(getenv func(string) string) (Config, error) {
 		wrong("SHOPCOM_CLIENT_IP_HEADER must be the name of a header, such as X-Real-IP, not %q", c.ClientIPHeader)
 	case !disabled:
 		wrong("SHOPCOM_CLIENT_IP_HEADER is only for running without Cloudflare Access, which has a header of its own")
+	}
+	google := 0
+	for _, v := range []string{c.GoogleClientID, c.GoogleClientSecret, c.GoogleEmail} {
+		if v != "" {
+			google++
+		}
+	}
+	switch {
+	case google == 0:
+	case google < 3:
+		wrong("SHOPCOM_GOOGLE_CLIENT_ID, SHOPCOM_GOOGLE_CLIENT_SECRET and SHOPCOM_GOOGLE_EMAIL belong together: set all three, or none to use a password")
+	case !strings.HasSuffix(c.GoogleClientID, ".apps.googleusercontent.com"):
+		wrong("SHOPCOM_GOOGLE_CLIENT_ID must end in .apps.googleusercontent.com")
+	case !emailAddress.MatchString(c.GoogleEmail):
+		wrong("SHOPCOM_GOOGLE_EMAIL must be one email address")
 	}
 	if c.PlainHTTP && !disabled {
 		wrong("SHOPCOM_PLAIN_HTTP=true is for local use and needs SHOPCOM_ACCESS_DISABLED=true")

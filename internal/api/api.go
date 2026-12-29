@@ -92,6 +92,9 @@ func (s *Server) routes() []route {
 		{method: "GET", path: "/session", handle: s.session, open: true},
 		{method: "POST", path: "/session", handle: s.signIn, open: true},
 		{method: "DELETE", path: "/session", handle: s.signOut},
+		// Two pages that the browser goes to, and back from Google.
+		{method: "GET", path: "/session/google", handle: s.startGoogle, open: true},
+		{method: "GET", path: "/session/google/callback", handle: s.finishGoogle, open: true},
 		{method: "POST", path: "/password", handle: s.changePassword},
 
 		{method: "GET", path: "/items", handle: s.items},

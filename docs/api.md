@@ -2,7 +2,7 @@
 
 JSON over HTTP, used by the web app. All paths start with `/api`. Everything except
 `GET /api/health`, `GET /api/session`, `POST /api/session`, `POST /api/mail` and what is
-under `/api/shared/` needs a login. The MCP server at `/mcp` is described at the end.
+under `/api/session/google` and `/api/shared/` needs a login. The MCP server at `/mcp` is described at the end.
 
 - Amounts in DKK are integers in øre, in fields ending in `Dkk`. An original price is
   `{ "minor": 1999, "currency": "EUR" }`. Times are RFC 3339 in UTC.
@@ -83,10 +83,12 @@ type Item = ItemSummary & {
 | Method and path | Body | Returns |
 | --- | --- | --- |
 | `GET /health` | | `{ ok, revision }` |
-| `GET /session` | | `{ authenticated }` |
-| `POST /session` | `{ password }` | `{ authenticated: true }`, or 401 / 429 with `Retry-After` |
+| `GET /session` | | `{ authenticated, method }`, where `method` is `password` or `google` |
+| `POST /session` | `{ password }` | As `GET /session`, or 401 / 429 with `Retry-After`. 404 with Google |
+| `GET /session/google?to=` | | A page for the browser: 303 to Google. `to` is the address in the app to return to. 404 without Google |
+| `GET /session/google/callback` | | Google sends the browser here. 303 to `to`, with `google=refused` or `google=failed` added if nobody was signed in |
 | `DELETE /session` | | 204 |
-| `POST /password` | `{ current, next }` | 204. Signs out other devices |
+| `POST /password` | `{ current, next }` | 204. Signs out other devices. 404 with Google |
 | `GET /items` | | `{ items: ItemSummary[], refresh: Refresh }` |
 | `POST /items` | `{ url }` or `{ name, … }` as below | 201 `Item`. Adding a link already on the list returns 200 and the existing item |
 | `GET /items/{id}` | | `Item` |

@@ -1,6 +1,6 @@
 // Package auth decides who may use Shopcom. There are two doors: Cloudflare Access,
-// whose proof is checked on every request (Access), and Shopcom's own password with a
-// session cookie (Auth).
+// whose proof is checked on every request (Access), and Shopcom's own login with a
+// session cookie (Auth), by password or with a Google account (Google).
 package auth
 
 import (
@@ -57,6 +57,8 @@ type Options struct {
 	Store *store.Store
 	// PlainHTTP drops the Secure flag of the cookie, for local use without https.
 	PlainHTTP bool
+	// Google signs in with a Google account in place of the password. Nil is the password.
+	Google *Google
 	// Cost is how hard passwords are to guess. The zero value is right except in
 	// tests.
 	Cost Cost
@@ -64,7 +66,7 @@ type Options struct {
 	Now func() time.Time
 }
 
-// Auth handles the password and the sessions.
+// Auth handles signing in and the sessions.
 type Auth struct {
 	o        Options
 	attempts *attempts
@@ -73,6 +75,7 @@ type Auth struct {
 }
 
 // New returns an Auth. If no password is stored yet, initial becomes the password.
+// With Google, none is needed.
 func New(ctx context.Context, o Options, initial string) (*Auth, error) {
 	if o.Now == nil {
 		o.Now = time.Now
@@ -81,6 +84,9 @@ func New(ctx context.Context, o Options, initial string) (*Auth, error) {
 		o.Cost = defaultCost
 	}
 	a := &Auth{o: o, attempts: newAttempts(), hashing: make(chan struct{}, 1)}
+	if o.Google != nil {
+		return a, nil
+	}
 	hash, err := a.stored(ctx)
 	if err != nil {
 		return nil, err
@@ -115,6 +121,9 @@ func (a *Auth) newHash(password string) (string, error) {
 // check compares password with the stored one, and returns the hash that it matched.
 // client is who is trying, for the limit on attempts.
 func (a *Auth) check(ctx context.Context, client, password string) (hash string, err error) {
+	if a.o.Google != nil {
+		return "", ErrPasswordOff
+	}
 	// The attempt counts before the password is checked, so that many at once cannot
 	// slip through.
 	if wait := a.attempts.begin(client, a.o.Now()); wait > 0 {
@@ -151,10 +160,21 @@ func (a *Auth) SignIn(ctx context.Context, client, password string) (*http.Cooki
 	if err != nil {
 		return nil, err
 	}
+	return a.newSession(ctx, func(tx *store.Tx) error { return unchanged(tx, hash) })
+}
+
+// newSession starts a session and returns its cookie, unless allowed returns an error. Nil
+// allows it.
+func (a *Auth) newSession(ctx context.Context, allowed func(*store.Tx) error) (*http.Cookie, error) {
 	now := a.o.Now()
 	token := rand.Text() + rand.Text() // 260 random bits
-	err = a.o.Store.Update(ctx, func(tx *store.Tx) error {
-		if err := errors.Join(unchanged(tx, hash), tx.DeleteOldSessions(now.Add(-absoluteFor), now.Add(-idleFor))); err != nil {
+	err := a.o.Store.Update(ctx, func(tx *store.Tx) error {
+		if allowed != nil {
+			if err := allowed(tx); err != nil {
+				return err
+			}
+		}
+		if err := tx.DeleteOldSessions(now.Add(-absoluteFor), now.Add(-idleFor)); err != nil {
 			return err
 		}
 		return tx.AddSession(store.Session{TokenHash: hashToken(token), CreatedAt: now, SeenAt: now})
