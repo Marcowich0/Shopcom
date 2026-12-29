@@ -8,12 +8,42 @@ Shopcom is a private web app that remembers what Marc needs to buy. It finds the
 same product at other shops and works out which shops to order from for the lowest
 total, including shipping.
 
-It has one user, runs at home on Poseidon, and needs no paid services. Following parcels is
+Marc's friends and family can use it too, each with a list of their own. It runs at home on
+Poseidon, and needs no paid services. Following parcels is
 optional, and uses one that costs a little per mail.
 
 **Not in version 1:** alerts, groceries, used goods, gift lists, placing orders, and
-sharing the list with other people. Automatic support for Elgiganten and
+lists that several people share. Automatic support for Elgiganten and
 RS is also left out, because both block automated requests.
+
+## People
+
+Added by Marc on 2026-12-29. Friends and family can use Shopcom, each with a list of their own.
+Where this document says Marc, it means each person, except in this section and where it is about
+running Shopcom.
+
+- **Marc invites people** by the address of their Google account, in Settings. Anyone else who
+  signs in with Google is refused. Shopcom sends no invitation; Marc sends the link himself.
+- **Each person has their own** items, matches, buying plan, projects, purchases, shared orders,
+  parcels, mails, shipping rules, and agent token. Nobody can see or change what is someone
+  else's, and nothing in the app tells that it exists. This also holds for Marc. He runs the
+  server, though, so he could read the database, and the page where people sign in for the first
+  time says so.
+- **Shared behind the scenes:** what the shops answer. When two people want the same product, a
+  shop is asked once, and neither can see that the other has it.
+- **Only Marc** can invite and remove people, and change the API keys. Others don't see those
+  settings.
+- **Reading mails costs Marc money,** since it uses his key for Claude. It is off for a new
+  person until Marc switches it on for them.
+- **Each person forwards mails to an address of their own,** which Settings shows. It has a random
+  part, so that nobody can guess it.
+- **At most 200 items** are on one person's list, so that the shops are not asked too much. Marc
+  can have more.
+- **Removing someone** signs them out everywhere at once, and stops their agent token, mails and
+  shared orders. Their data is deleted after 30 days. Inviting them again before that brings it
+  back. People can also delete their own data, at once.
+- **What there was before** becomes Marc's.
+- With a password in place of Google, Shopcom has one person, as before.
 
 ## Main flow
 
@@ -184,8 +214,9 @@ The links:
   into Personal and Company.
 - **History:** purchased items with price, shop, date, project and buyer.
 - **Parcels:** what is on its way, what has arrived, and the mails that came in.
-- **Settings:** shops, shipping rules, API keys, tokens for the mail service and for agents,
-  and the password if there is one.
+- **Settings:** shops, shipping rules, the token for agents, the address for mails, who is signed
+  in, and the password if there is one. For Marc also people, API keys and the token for the mail
+  service.
 
 ### Quality bar
 
@@ -223,10 +254,13 @@ Shortcut does the same job.
 - Without signing in, a visitor reaches only the login page and an order that they have
   the link to. Nothing a visitor sends without a login can change anything or make the
   server fetch an address of their choice.
-- The mail service and agents have a token each, which Marc makes and removes in Settings.
-  The one for mails can only hand over mails.
-- Marc signs in with Google, which lets in one account only. Decided by Marc on 2026-12-29;
-  until then, there was a password. Without the settings for Google, the login is a hashed
+- Agents have a token for each person, which reaches only that person's list. The mail service has
+  one, which Marc makes, and which can only hand over mails.
+- Everything that belongs to a person is asked for together with who is asking, and a test tries
+  every address of the API as someone else.
+- People sign in with Google, and only those whom Marc has invited get in. Marc's own address is a
+  setting of the server, so that he cannot lock himself out. Decided by Marc on 2026-12-29; until
+  then, there was a password. Without the settings for Google, the login is a hashed
   password with limited attempts. Both use secure cookies.
 - Cloudflare Access can still be put in front. The server then checks the proof it sends
   with each request, and shared orders only open for those whom Access lets in.
@@ -248,6 +282,10 @@ Shortcut does the same job.
 5. **The rest of the app**, including phone sharing.
 6. **Deployment** on Poseidon with Cloudflare Access. Ask Marc before doing anything
    on Poseidon that is not read-only.
+
+7. **Several people**, in two parts that can each be used: first inviting people, with everything
+   but parcels, and then parcels with an address for each person. Until then, only Marc has
+   parcels. Marc makes a copy of the data before the first part, since it changes the database.
 
 The Farnell connector can be added at any point after step 1, if Marc has a key.
 
